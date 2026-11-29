@@ -285,18 +285,20 @@ PanelWindow {
     property string lastSinkName: ""
     property string lastSinkIcon: "speaker"
     property bool lastMicMutedState: false
+    property string lastGamepadName: ""
+    property bool lastGamepadConnected: false
 
     function isInstantKind(kind) {
         return kind === "layout" || kind === "clipboard" || kind === "caps" || kind === "dnd"
             || kind === "mode" || kind === "screenshot" || kind === "timer_done"
             || kind === "rec_countdown" || kind === "rec_start" || kind === "rec_saved"
-            || kind === "mic" || kind === "sink" || kind === "submap";
+            || kind === "mic" || kind === "sink" || kind === "submap" || kind === "gamepad";
     }
 
     function _osdPriority(kind) {
         if (kind === "rec_countdown" || kind === "rec_start") return 5;
         if (kind === "timer_done" || kind === "rec_saved" || kind === "submap") return 4;
-        if (kind === "screenshot" || kind === "notif") return 3;
+        if (kind === "screenshot" || kind === "notif" || kind === "gamepad") return 3;
         if (kind === "clipboard") return 1;
         return 2;
     }
@@ -311,12 +313,13 @@ PanelWindow {
         if (kind === "caps" && !IslandPrefs.liveCapsLock) return;
         if (kind === "track" && !IslandPrefs.liveTrackOsd) return;
         if (kind === "mode" && !IslandPrefs.liveModeOsd) return;
+        if (kind === "gamepad" && !IslandPrefs.liveGamepadOsd) return;
         const wasOsd = (mode === "osd");
         if (wasOsd && osd !== "" && osd !== kind && _osdPriority(kind) < _osdPriority(osd)) {
             return;
         }
         if (wasOsd && lastOsd !== kind) {
-            const order = ["volume", "layout", "clipboard", "caps", "dnd", "mic", "sink", "mode", "submap", "track", "screenshot", "notif", "rec_saved", "timer_done", "rec_countdown", "rec_start"];
+            const order = ["volume", "layout", "clipboard", "caps", "dnd", "mic", "sink", "mode", "gamepad", "submap", "track", "screenshot", "notif", "rec_saved", "timer_done", "rec_countdown", "rec_start"];
             const oldIdx = order.indexOf(lastOsd);
             const newIdx = order.indexOf(kind);
             osdSwitchDir = (newIdx >= oldIdx) ? 1 : -1;
@@ -336,6 +339,7 @@ PanelWindow {
                           : kind === "track" ? (win.trackPending ? 3000 : 2200)
                           : kind === "rec_start" ? 1200
                           : kind === "screenshot" ? 2600
+                          : kind === "gamepad" ? 2200
                           : kind === "sink" ? 1400
                           : kind === "layout" ? Theme.layoutOsdMs
                           : (kind === "clipboard" || kind === "caps" || kind === "dnd" || kind === "mode" || kind === "mic" || kind === "submap") ? 1200
@@ -471,6 +475,16 @@ PanelWindow {
         target: Timers
         function onFinished() {
             if (win.armed) win.showOsd("timer_done");
+        }
+    }
+    Connections {
+        target: Gamepad
+        function onConnectionChanged(name, connected) {
+            if (!win.armed) return;
+            win.lastGamepadName = name || "Gamepad";
+            win.lastGamepadConnected = connected;
+            win.showOsd("gamepad");
+            notch.triggerImpulse(0, Theme.px(10), 0);
         }
     }
     Connections {
@@ -656,6 +670,7 @@ PanelWindow {
                                               : (win.lastOsd === "clipboard" && IslandPrefs.liveClipboardPreview && Clipboard.lastKind === "url") ? Theme.px(258)
                                               : (win.lastOsd === "clipboard" && IslandPrefs.liveClipboardPreview && Clipboard.lastPreview !== "") ? Theme.px(244)
                                               : win.lastOsd === "rec_saved" ? Theme.px(264)
+                                              : win.lastOsd === "gamepad" ? Theme.px(268)
                                               : win.lastOsd === "sink" ? Theme.px(244)
                                               : win.isInstantOsd ? win.instantOsdW
                                               : Theme.osdW)
@@ -692,6 +707,7 @@ PanelWindow {
             if (!_glowAllowed) return "transparent";
             if (win.mode === "osd" && win.lastOsd === "timer_done") return Theme.orange;
             if (win.mode === "osd" && win.lastOsd === "screenshot") return Theme.mint;
+            if (win.mode === "osd" && win.lastOsd === "gamepad") return win.lastGamepadConnected ? Theme.mint : Theme.red;
             if (Timers.running && Timers.mode === "timer" && Timers.remainSec <= 10) return Theme.orange;
             if (Recorder.recording || Recorder.counting) return Theme.red;
             if (LiveActivity.activeItems.indexOf("thermal") >= 0) return Theme.red;
@@ -1659,6 +1675,7 @@ PanelWindow {
                      : (win.lastOsd === "clipboard" && IslandPrefs.liveClipboardPreview && Clipboard.lastKind === "url") ? Theme.px(258)
                      : (win.lastOsd === "clipboard" && IslandPrefs.liveClipboardPreview && Clipboard.lastPreview !== "") ? Theme.px(244)
                      : win.lastOsd === "rec_saved" ? Theme.px(264)
+                     : win.lastOsd === "gamepad" ? Theme.px(268)
                      : win.lastOsd === "sink" ? Theme.px(244)
                      : win.isInstantOsd ? win.instantOsdW
                      : Theme.osdW
@@ -2816,6 +2833,71 @@ PanelWindow {
                             font.family: Theme.fontFamily
                             font.pixelSize: Theme.px(13)
                             font.weight: Font.DemiBold
+                        }
+                    }
+                }
+
+                // gamepad — instant feedback when a controller connects or disconnects
+                OsdSlot {
+                    id: gamepadOsdSlot
+                    kind: "gamepad"
+
+                    Row {
+                        anchors.centerIn: parent
+                        spacing: Theme.px(8)
+
+                        Icon {
+                            id: gamepadOsdIcon
+                            anchors.verticalCenter: parent.verticalCenter
+                            name: "sports_esports"
+                            size: Theme.px(15)
+                            color: win.lastGamepadConnected ? Theme.mint : Theme.red
+
+                            Connections {
+                                target: Gamepad
+                                function onConnectionChanged() { if (gamepadOsdSlot.active && win.mode === "osd") gamepadOsdPop.restart(); }
+                            }
+                            Connections {
+                                target: gamepadOsdSlot
+                                function onActiveChanged() { if (gamepadOsdSlot.active) gamepadOsdPop.restart(); }
+                            }
+                            SpringAnimation {
+                                id: gamepadOsdPop
+                                target: gamepadOsdIcon
+                                property: "scale"
+                                from: 0.72
+                                to: 1.0
+                                spring: Theme.springK
+                                damping: Theme.springDamp
+                                epsilon: 0.01
+                            }
+                        }
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: Math.min(implicitWidth, Theme.px(138))
+                            elide: Text.ElideRight
+                            text: win.lastGamepadName || "Gamepad"
+                            color: Theme.text
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Theme.px(13)
+                            font.weight: Font.DemiBold
+                        }
+                        Rectangle {
+                            anchors.verticalCenter: parent.verticalCenter
+                            height: Theme.px(20)
+                            width: gamepadStatusLbl.implicitWidth + Theme.px(12)
+                            radius: height / 2
+                            color: win.lastGamepadConnected ? Qt.rgba(0.37, 0.92, 0.83, 0.16) : Qt.rgba(1, 0.27, 0.23, 0.16)
+
+                            Text {
+                                id: gamepadStatusLbl
+                                anchors.centerIn: parent
+                                text: win.lastGamepadConnected ? "Connected" : "Disconnected"
+                                color: win.lastGamepadConnected ? Theme.mint : Theme.red
+                                font.family: Theme.fontFamily
+                                font.pixelSize: Theme.px(11)
+                                font.weight: Font.Bold
+                            }
                         }
                     }
                 }

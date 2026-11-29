@@ -893,6 +893,7 @@ Item {
                                 { key: "liveCapsLock",       name: "Caps Lock OSD",    icon: "keyboard_capslock" },
                                 { key: "liveTrackOsd",       name: "Track Change OSD", icon: "queue_music" },
                                 { key: "liveModeOsd",        name: "System Mode OSD",  icon: "tune" },
+                                { key: "liveGamepadOsd",     name: "Gamepad OSD",      icon: "sports_esports" },
                                 { key: "liveAmbientGlow",    name: "Ambient Rim Glow", icon: "flare" }
                             ]
 

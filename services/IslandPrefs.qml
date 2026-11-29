@@ -37,6 +37,7 @@ Singleton {
     property bool liveCapsLock: true
     property bool liveTrackOsd: true
     property bool liveModeOsd: true
+    property bool liveGamepadOsd: true
     property bool liveAmbientGlow: true
     property int recCountdown: 3   // 0 | 3 | 5 | 10 seconds before recording starts
 
@@ -48,7 +49,7 @@ Singleton {
         "hideInGames", "showOsdInGames", "liveWingsEnabled", "liveMediaEnabled",
         "liveMediaShowTitle", "liveClipboardPulse", "liveClipboardPreview", "liveMicPrivacy",
         "liveThermalAlert", "liveSystemModes", "liveAudioMuted", "liveCapsLock",
-        "liveTrackOsd", "liveModeOsd", "liveAmbientGlow"
+        "liveTrackOsd", "liveModeOsd", "liveGamepadOsd", "liveAmbientGlow"
     ]
 
     Process {
@@ -100,6 +101,7 @@ Singleton {
                 if (data.liveCapsLock !== undefined) root.liveCapsLock = !!data.liveCapsLock;
                 if (data.liveTrackOsd !== undefined) root.liveTrackOsd = !!data.liveTrackOsd;
                 if (data.liveModeOsd !== undefined) root.liveModeOsd = !!data.liveModeOsd;
+                if (data.liveGamepadOsd !== undefined) root.liveGamepadOsd = !!data.liveGamepadOsd;
                 if (data.liveAmbientGlow !== undefined) root.liveAmbientGlow = !!data.liveAmbientGlow;
                 if (typeof data.recCountdown === "number" && [0, 3, 5, 10].indexOf(data.recCountdown) !== -1)
                     root.recCountdown = data.recCountdown;
@@ -135,6 +137,7 @@ Singleton {
             liveCapsLock: root.liveCapsLock,
             liveTrackOsd: root.liveTrackOsd,
             liveModeOsd: root.liveModeOsd,
+            liveGamepadOsd: root.liveGamepadOsd,
             liveAmbientGlow: root.liveAmbientGlow,
             recCountdown: root.recCountdown
         };
