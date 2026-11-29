@@ -467,7 +467,7 @@ Item {
 
                         Text {
                             visible: citySearchInput.text.length === 0
-                            text: "Search any city (e.g. Izhevsk, Ижевск, Moscow, Tokyo)..."
+                            text: "Search any city (e.g. London, Tokyo, New York)..."
                             color: Theme.text3
                             font.family: Theme.fontFamily
                             font.pixelSize: Theme.px(12)

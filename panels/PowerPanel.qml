@@ -16,7 +16,7 @@ Item {
     readonly property var actions: [
         { key: "lock", label: "Lock", hint: "L", icon: "lock", cmd: "hyprlock >/dev/null 2>&1 || loginctl lock-session >/dev/null 2>&1", confirm: false },
         { key: "suspend", label: "Suspend", hint: "S", icon: "bedtime", cmd: "systemctl suspend", confirm: true },
-        { key: "logout", label: "Log Out", hint: "E", icon: "logout", cmd: "hyprctl dispatch 'hl.dsp.exit()' >/dev/null 2>&1 || hyprctl dispatch exit >/dev/null 2>&1 || loginctl terminate-session \"${XDG_SESSION_ID:-self}\" >/dev/null 2>&1 || loginctl terminate-user \"$USER\" >/dev/null 2>&1", confirm: true },
+        { key: "logout", label: "Log Out", hint: "E", icon: "logout", cmd: "hyprctl dispatch exit >/dev/null 2>&1 || loginctl terminate-session \"${XDG_SESSION_ID:-self}\" >/dev/null 2>&1 || loginctl terminate-user \"$USER\" >/dev/null 2>&1", confirm: true },
         { key: "reboot", label: "Reboot", hint: "R", icon: "refresh", cmd: "systemctl reboot", confirm: true },
         { key: "poweroff", label: "Power Off", hint: "P", icon: "power_settings_new", cmd: "systemctl poweroff", confirm: true }
     ]

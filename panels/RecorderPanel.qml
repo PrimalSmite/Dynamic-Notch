@@ -49,7 +49,7 @@ Item {
     property real wavePhase: 0
     Timer {
         interval: 90
-        running: root.visible && (Recorder.recording || Recorder.audioMic || Recorder.audioDesktop)
+        running: root.visible && Recorder.recording && (Recorder.audioMic || Recorder.audioDesktop)
         repeat: true
         onTriggered: root.wavePhase = (root.wavePhase + 0.35) % (Math.PI * 2)
     }
@@ -70,6 +70,7 @@ Item {
 
     function toggleRec() {
         if (Recorder.recording || Recorder.counting) {
+            if (root.host) root.host.collapse();
             Recorder.stop();
         } else {
             const mon = (root.host && root.host.monitor && root.host.monitor.name) ? root.host.monitor.name : "screen";
@@ -79,7 +80,7 @@ Item {
     }
 
     function openRecordingsDir() {
-        Quickshell.execDetached(["sh", "-c", "mkdir -p '" + Recorder.outDir + "' && xdg-open '" + Recorder.outDir + "' >/dev/null 2>&1 &"]);
+        Quickshell.execDetached(["sh", "-c", "mkdir -p \"$1\" && xdg-open \"$1\" >/dev/null 2>&1 &", "_", Recorder.outDir]);
     }
 
     Keys.onPressed: event => {
@@ -703,7 +704,12 @@ Item {
 
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
-                    text: "~/Videos/Recordings"
+                    text: {
+                        const home = Quickshell.env("HOME") || "";
+                        return (home && Recorder.outDir.indexOf(home) === 0)
+                            ? ("~" + Recorder.outDir.substring(home.length))
+                            : Recorder.outDir;
+                    }
                     color: Theme.text2
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.px(12)

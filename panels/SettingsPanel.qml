@@ -213,11 +213,11 @@ Item {
     }
 
     function openUserTerminal() {
-        Quickshell.execDetached(["sh", "-c", "TERM_CMD=$(grep -oP 'terminal\\s*=\\s*\"\\K[^\"]+' ~/.config/hypr/variables.lua 2>/dev/null || true); [ -z \"$TERM_CMD\" ] && TERM_CMD=\"$TERMINAL\"; [ -z \"$TERM_CMD\" ] && command -v foot >/dev/null 2>&1 && TERM_CMD=\"foot\"; [ -z \"$TERM_CMD\" ] && command -v kitty >/dev/null 2>&1 && TERM_CMD=\"kitty\"; [ -z \"$TERM_CMD\" ] && command -v alacritty >/dev/null 2>&1 && TERM_CMD=\"alacritty\"; [ -z \"$TERM_CMD\" ] && TERM_CMD=\"xdg-terminal-exec\"; exec $TERM_CMD"]);
+        Quickshell.execDetached(["sh", "-c", "CFG=\"${XDG_CONFIG_HOME:-$HOME/.config}/hypr\"; TERM_CMD=$(grep -oP 'terminal\\s*=\\s*\"\\K[^\"]+' \"$CFG/variables.lua\" 2>/dev/null || true); [ -z \"$TERM_CMD\" ] && TERM_CMD=$(grep -oP '^\\s*\\$terminal\\s*=\\s*\\K\\S+' \"$CFG/hyprland.conf\" 2>/dev/null | head -n1 || true); [ -z \"$TERM_CMD\" ] && TERM_CMD=\"$TERMINAL\"; [ -z \"$TERM_CMD\" ] && command -v foot >/dev/null 2>&1 && TERM_CMD=\"foot\"; [ -z \"$TERM_CMD\" ] && command -v kitty >/dev/null 2>&1 && TERM_CMD=\"kitty\"; [ -z \"$TERM_CMD\" ] && command -v alacritty >/dev/null 2>&1 && TERM_CMD=\"alacritty\"; [ -z \"$TERM_CMD\" ] && TERM_CMD=\"xdg-terminal-exec\"; exec $TERM_CMD"]);
     }
 
     function openBtop() {
-        Quickshell.execDetached(["sh", "-c", "TERM_CMD=$(grep -oP 'terminal\\s*=\\s*\"\\K[^\"]+' ~/.config/hypr/variables.lua 2>/dev/null || true); [ -z \"$TERM_CMD\" ] && TERM_CMD=\"$TERMINAL\"; [ -z \"$TERM_CMD\" ] && command -v foot >/dev/null 2>&1 && TERM_CMD=\"foot\"; [ -z \"$TERM_CMD\" ] && command -v kitty >/dev/null 2>&1 && TERM_CMD=\"kitty\"; [ -z \"$TERM_CMD\" ] && command -v alacritty >/dev/null 2>&1 && TERM_CMD=\"alacritty\"; [ -z \"$TERM_CMD\" ] && TERM_CMD=\"xdg-terminal-exec\"; exec $TERM_CMD -e btop"]);
+        Quickshell.execDetached(["sh", "-c", "CFG=\"${XDG_CONFIG_HOME:-$HOME/.config}/hypr\"; TERM_CMD=$(grep -oP 'terminal\\s*=\\s*\"\\K[^\"]+' \"$CFG/variables.lua\" 2>/dev/null || true); [ -z \"$TERM_CMD\" ] && TERM_CMD=$(grep -oP '^\\s*\\$terminal\\s*=\\s*\\K\\S+' \"$CFG/hyprland.conf\" 2>/dev/null | head -n1 || true); [ -z \"$TERM_CMD\" ] && TERM_CMD=\"$TERMINAL\"; [ -z \"$TERM_CMD\" ] && command -v foot >/dev/null 2>&1 && TERM_CMD=\"foot\"; [ -z \"$TERM_CMD\" ] && command -v kitty >/dev/null 2>&1 && TERM_CMD=\"kitty\"; [ -z \"$TERM_CMD\" ] && command -v alacritty >/dev/null 2>&1 && TERM_CMD=\"alacritty\"; [ -z \"$TERM_CMD\" ] && TERM_CMD=\"xdg-terminal-exec\"; exec $TERM_CMD -e btop"]);
     }
 
     function toggleNightLight() { SysToggles.toggleNightLight(); }

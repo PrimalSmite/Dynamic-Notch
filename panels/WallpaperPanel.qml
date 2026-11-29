@@ -293,7 +293,7 @@ Item {
                                 fillMode: Image.PreserveAspectCrop
                                 asynchronous: true
                                 sourceSize: Qt.size(Theme.px(280), Theme.px(175))
-                                cache: false
+                                cache: true
                             }
                         }
 

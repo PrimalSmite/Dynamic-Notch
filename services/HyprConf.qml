@@ -151,35 +151,56 @@ Singleton {
         if (varKey) updateVariableLua(varKey, val);
     }
 
+    property bool hasLuaConfig: false
+    Process {
+        id: luaDetectProc
+        running: true
+        command: ["sh", "-c", "[ -f \"$1/hyprland.lua\" ] && echo 1 || echo 0", "_", root.hyprDir]
+        stdout: StdioCollector {
+            onStreamFinished: root.hasLuaConfig = (text.trim() === "1")
+        }
+    }
+
     function _toLuaVal(v) {
         if (typeof v === "boolean") return v ? "true" : "false";
         if (typeof v === "number") return String(v);
         return "\"" + String(v).replace(/\\/g, "\\\\").replace(/"/g, "\\\"") + "\"";
     }
 
-    function _flushKeywords() {
-        const keys = Object.keys(_pendingKeywords);
+    function _toHyprKeywordVal(v) {
+        if (typeof v === "boolean") return v ? "1" : "0";
+        return String(v);
+    }
+
+    function _applyKeywordMap(map) {
+        const keys = Object.keys(map);
         if (keys.length === 0) return;
-        const pairs = [];
-        for (let i = 0; i < keys.length; i++) {
-            const k = keys[i];
-            const dotKey = k.replace(/:/g, ".");
-            pairs.push("[\"" + dotKey + "\"] = " + _toLuaVal(_pendingKeywords[k]));
+        if (hasLuaConfig) {
+            const pairs = [];
+            for (let i = 0; i < keys.length; i++) {
+                const k = keys[i];
+                const dotKey = k.replace(/:/g, ".");
+                pairs.push("[\"" + dotKey + "\"] = " + _toLuaVal(map[k]));
+            }
+            Quickshell.execDetached(["hyprctl", "-r", "eval", "hl.config({ " + pairs.join(", ") + " })"]);
+        } else {
+            const cmds = [];
+            for (let i = 0; i < keys.length; i++) {
+                const k = keys[i];
+                cmds.push("keyword " + k + " " + _toHyprKeywordVal(map[k]));
+            }
+            Quickshell.execDetached(["hyprctl", "--batch", cmds.join(" ; ")]);
         }
+    }
+
+    function _flushKeywords() {
+        const map = _pendingKeywords;
         _pendingKeywords = ({});
-        Quickshell.execDetached(["hyprctl", "-r", "eval", "hl.config({ " + pairs.join(", ") + " })"]);
+        _applyKeywordMap(map);
     }
 
     function applyAllOverrides() {
-        const keys = Object.keys(_overrides);
-        if (keys.length === 0) return;
-        const pairs = [];
-        for (let i = 0; i < keys.length; i++) {
-            const k = keys[i];
-            const dotKey = k.replace(/:/g, ".");
-            pairs.push("[\"" + dotKey + "\"] = " + _toLuaVal(_overrides[k]));
-        }
-        Quickshell.execDetached(["hyprctl", "-r", "eval", "hl.config({ " + pairs.join(", ") + " })"]);
+        _applyKeywordMap(_overrides);
     }
 
     function applyCursor(theme, size) {
@@ -191,34 +212,52 @@ Singleton {
             "gsettings set org.gnome.desktop.interface cursor-size \"$2\" >/dev/null 2>&1",
             "_", String(theme), String(size)
         ]);
-        updateVariableLua("cursorTheme", theme);
-        updateVariableLua("cursorSize", size);
+        if (hasLuaConfig) {
+            updateVariableLua("cursorTheme", theme);
+            updateVariableLua("cursorSize", size);
+        }
     }
 
     function applyMonitor(cfg) {
         if (!cfg || !cfg.name) return;
-        const fields = ["output = " + _toLuaVal(cfg.name), "disabled = " + (cfg.disabled ? "true" : "false")];
-        if (!cfg.disabled) {
-            if (cfg.mode) fields.push("mode = " + _toLuaVal(cfg.mode));
-            if (cfg.position) fields.push("position = " + _toLuaVal(cfg.position));
-            if (cfg.scale !== undefined) fields.push("scale = " + Number(cfg.scale));
-            if (cfg.transform !== undefined && cfg.transform !== 0) fields.push("transform = " + Math.round(cfg.transform));
-            if (cfg.bitdepth !== undefined) fields.push("bitdepth = " + Math.round(cfg.bitdepth));
-            if (cfg.vrr !== undefined) fields.push("vrr = " + Math.round(cfg.vrr));
-            if (cfg.cm && cfg.cm.length > 0) fields.push("cm = " + _toLuaVal(cfg.cm));
-            if (cfg.sdrbrightness !== undefined) fields.push("sdrbrightness = " + Number(cfg.sdrbrightness).toFixed(2));
-            if (cfg.sdrsaturation !== undefined) fields.push("sdrsaturation = " + Number(cfg.sdrsaturation).toFixed(2));
-            if (cfg.sdr_min_luminance !== undefined) fields.push("sdr_min_luminance = " + Number(cfg.sdr_min_luminance).toFixed(3));
-            if (cfg.sdr_max_luminance !== undefined) fields.push("sdr_max_luminance = " + Math.round(cfg.sdr_max_luminance));
-            if (cfg.min_luminance !== undefined) fields.push("min_luminance = " + Number(cfg.min_luminance).toFixed(3));
-            if (cfg.max_luminance !== undefined) fields.push("max_luminance = " + Math.round(cfg.max_luminance));
-            if (cfg.max_avg_luminance !== undefined) fields.push("max_avg_luminance = " + Math.round(cfg.max_avg_luminance));
+        if (hasLuaConfig) {
+            const fields = ["output = " + _toLuaVal(cfg.name), "disabled = " + (cfg.disabled ? "true" : "false")];
+            if (!cfg.disabled) {
+                if (cfg.mode) fields.push("mode = " + _toLuaVal(cfg.mode));
+                if (cfg.position) fields.push("position = " + _toLuaVal(cfg.position));
+                if (cfg.scale !== undefined) fields.push("scale = " + Number(cfg.scale));
+                if (cfg.transform !== undefined && cfg.transform !== 0) fields.push("transform = " + Math.round(cfg.transform));
+                if (cfg.bitdepth !== undefined) fields.push("bitdepth = " + Math.round(cfg.bitdepth));
+                if (cfg.vrr !== undefined) fields.push("vrr = " + Math.round(cfg.vrr));
+                if (cfg.cm && cfg.cm.length > 0) fields.push("cm = " + _toLuaVal(cfg.cm));
+                if (cfg.sdrbrightness !== undefined) fields.push("sdrbrightness = " + Number(cfg.sdrbrightness).toFixed(2));
+                if (cfg.sdrsaturation !== undefined) fields.push("sdrsaturation = " + Number(cfg.sdrsaturation).toFixed(2));
+                if (cfg.sdr_min_luminance !== undefined) fields.push("sdr_min_luminance = " + Number(cfg.sdr_min_luminance).toFixed(3));
+                if (cfg.sdr_max_luminance !== undefined) fields.push("sdr_max_luminance = " + Math.round(cfg.sdr_max_luminance));
+                if (cfg.min_luminance !== undefined) fields.push("min_luminance = " + Number(cfg.min_luminance).toFixed(3));
+                if (cfg.max_luminance !== undefined) fields.push("max_luminance = " + Math.round(cfg.max_luminance));
+                if (cfg.max_avg_luminance !== undefined) fields.push("max_avg_luminance = " + Math.round(cfg.max_avg_luminance));
+            }
+            Quickshell.execDetached(["hyprctl", "-r", "eval", "hl.monitor({ " + fields.join(", ") + " })"]);
+            _pendingGuiMon[cfg.name] = cfg;
+            guiMonFlushTimer.restart();
+        } else {
+            let spec = cfg.name + ",";
+            if (cfg.disabled) {
+                spec += "disable";
+            } else {
+                spec += (cfg.mode || "preferred") + "," + (cfg.position || "auto") + "," + (cfg.scale !== undefined ? Number(cfg.scale) : "auto");
+                if (cfg.transform !== undefined && cfg.transform !== 0) spec += ",transform," + Math.round(cfg.transform);
+                if (cfg.bitdepth !== undefined) spec += ",bitdepth," + Math.round(cfg.bitdepth);
+                if (cfg.vrr !== undefined) spec += ",vrr," + Math.round(cfg.vrr);
+                if (cfg.cm && cfg.cm.length > 0) spec += ",cm," + cfg.cm;
+                if (cfg.sdrbrightness !== undefined) spec += ",sdrbrightness," + Number(cfg.sdrbrightness).toFixed(2);
+                if (cfg.sdrsaturation !== undefined) spec += ",sdrsaturation," + Number(cfg.sdrsaturation).toFixed(2);
+            }
+            Quickshell.execDetached(["hyprctl", "keyword", "monitor", spec]);
         }
-        Quickshell.execDetached(["hyprctl", "-r", "eval", "hl.monitor({ " + fields.join(", ") + " })"]);
         _monitorOverrides[cfg.name] = cfg;
         saveProfile();
-        _pendingGuiMon[cfg.name] = cfg;
-        guiMonFlushTimer.restart();
         refreshMonitorsTimer.restart();
     }
 

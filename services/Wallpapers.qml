@@ -113,7 +113,7 @@ Singleton {
             const d = order[i];
             const base = d.split("/").pop() || d;
             res.push({
-                name: base === "cachyos-wallpapers" ? "CachyOS" : base,
+                name: base,
                 path: d,
                 count: map[d]
             });
@@ -129,12 +129,13 @@ Singleton {
         running: true
         command: [
             "sh", "-c",
-            "if [ -f ~/.cache/dynamic-notch-wallpaper ]; then " +
-            "  W=$(cat ~/.cache/dynamic-notch-wallpaper); " +
+            "CACHE_DIR=\"${XDG_CACHE_HOME:-$HOME/.cache}\"; " +
+            "if [ -f \"$CACHE_DIR/dynamic-notch-wallpaper\" ]; then " +
+            "  W=$(cat \"$CACHE_DIR/dynamic-notch-wallpaper\"); " +
             "  [ -f \"$W\" ] && printf 'SAVED:%s\\n' \"$W\"; " +
             "fi; " +
-            "if [ -f ~/.cache/dynamic-notch-walldir ]; then " +
-            "  D=$(cat ~/.cache/dynamic-notch-walldir); " +
+            "if [ -f \"$CACHE_DIR/dynamic-notch-walldir\" ]; then " +
+            "  D=$(cat \"$CACHE_DIR/dynamic-notch-walldir\"); " +
             "  [ -d \"$D\" ] && printf 'DIR:%s\\n' \"$D\"; " +
             "fi"
         ]
@@ -158,17 +159,20 @@ Singleton {
         }
     }
 
-    // Search wallpapers in user and system directories
+    // Search wallpapers in user and system directories (XDG-aware)
     Process {
         id: scanProc
         command: [
             "sh", "-c",
-            "CUSTOM=$( [ -f ~/.cache/dynamic-notch-walldir ] && cat ~/.cache/dynamic-notch-walldir || true ); " +
+            "CACHE_DIR=\"${XDG_CACHE_HOME:-$HOME/.cache}\"; " +
+            "CUSTOM=$( [ -f \"$CACHE_DIR/dynamic-notch-walldir\" ] && cat \"$CACHE_DIR/dynamic-notch-walldir\" || true ); " +
+            "PIC_DIR=$(xdg-user-dir PICTURES 2>/dev/null || echo \"${XDG_PICTURES_DIR:-$HOME/Pictures}\"); " +
             "for d in \"$CUSTOM\" " +
+            "  \"$PIC_DIR/Wallpapers\" \"$PIC_DIR/wallpapers\" " +
             "  \"$HOME/Pictures/Wallpapers\" \"$HOME/Pictures/wallpapers\" " +
             "  \"$HOME/Wallpapers\" \"$HOME/wallpapers\" " +
-            "  \"$HOME/Pictures\" \"$HOME/Изображения\" " +
-            "  \"$HOME/.local/share/wallpapers\" " +
+            "  \"$PIC_DIR\" \"$HOME/Pictures\" " +
+            "  \"${XDG_DATA_HOME:-$HOME/.local/share}/wallpapers\" " +
             "  \"/usr/share/wallpapers\" \"/usr/share/backgrounds\"; do " +
             "  [ -n \"$d\" ] && [ -d \"$d\" ] && find -L \"$d\" -maxdepth 3 -type f " +
             "    \\( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' \\) 2>/dev/null; " +

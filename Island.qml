@@ -29,7 +29,7 @@ PanelWindow {
     anchors.top: true
     anchors.left: true
     anchors.right: true
-    implicitHeight: modelData ? modelData.height : Theme.px(1080)
+    implicitHeight: Math.min(modelData ? modelData.height : Theme.px(1080), Theme.px(660))
     color: "transparent"
 
     exclusiveZone: win.isGameActive ? 0 : Theme.compactH
@@ -43,6 +43,40 @@ PanelWindow {
         regions: (win.mode === "compact" && !win.notchHidden && duoBubble.shown) ? [ duoBubbleMask ] : []
     }
     Region { id: duoBubbleMask; item: duoBubble.shown ? duoBubble : null }
+
+    // Lazy full-screen click-outside catcher active only while dashboard/panel is open,
+    // avoiding a permanent full-screen framebuffer on every monitor while idle.
+    LazyLoader {
+        id: backdropLoader
+        active: !win.notchHidden && (win.mode === "dashboard" || win.mode === "panel")
+        PanelWindow {
+            screen: win.modelData
+            anchors {
+                top: true
+                bottom: true
+                left: true
+                right: true
+            }
+            color: "transparent"
+            exclusionMode: ExclusionMode.Ignore
+            WlrLayershell.namespace: "dynamic-notch-backdrop"
+            WlrLayershell.layer: WlrLayer.Top
+            WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+
+            MouseArea {
+                anchors.fill: parent
+                acceptedButtons: Qt.AllButtons
+                onPressed: {
+                    if (win.activeTrayMenu) {
+                        try { win.activeTrayMenu.close(); } catch (e) {}
+                        win.activeTrayMenu = null;
+                    }
+                    if (win.panel === "auth") Auth.cancel();
+                    win.collapse();
+                }
+            }
+        }
+    }
 
     // Initialize HyprlandFocusGrab beforehand so initial grab is never lost
     Timer {
@@ -73,7 +107,7 @@ PanelWindow {
 
     HyprlandFocusGrab {
         id: focusGrab
-        windows: [win]
+        windows: backdropLoader.item ? [win, backdropLoader.item] : [win]
         active: (win.mode === "dashboard" || win.mode === "panel") && win.grabArmed && !win.trayMenuOpen
         onCleared: {
             if (!win.grabArmed || win.trayMenuOpen) return;
@@ -403,13 +437,17 @@ PanelWindow {
     }
     Connections {
         target: Notifs
-        function onPopup(n) { win.notif = n; win.showOsd("notif"); }
+        function onPopup(n) {
+            if (!win.isFocusedMonitor) return;
+            win.notif = n;
+            win.showOsd("notif");
+        }
         function onDndChanged() { if (win.armed) win.showOsd("dnd"); }
     }
     Connections {
         target: Media
         function onSkipRequested(dir) {
-            if (!win.armed || !IslandPrefs.liveTrackOsd) return;
+            if (!win.armed || !win.isFocusedMonitor || !IslandPrefs.liveTrackOsd) return;
             win.prevTrackTitle = win.trackPending ? "" : (win.lastTrackTitle || Media.trackTitle);
             win.prevTrackArtist = win.trackPending ? "" : (win.lastTrackArtist || Media.trackArtist);
             win.prevTrackArt = win.trackPending ? "" : (win.lastTrackArt || Media.trackArtUrl);
@@ -423,7 +461,7 @@ PanelWindow {
         function onTrackChanged(title, artist, artUrl, dir) {
             if (!win.armed) return;
             const wasPending = win.trackPending;
-            if (!wasPending && dir !== 0) {
+            if (win.isFocusedMonitor && !wasPending && dir !== 0) {
                 win.prevTrackTitle = win.lastTrackTitle;
                 win.prevTrackArtist = win.lastTrackArtist;
                 win.prevTrackArt = win.lastTrackArt;
@@ -451,7 +489,8 @@ PanelWindow {
             if (win.armed) win.showOsd("rec_start");
         }
         function onRecordingSaved(filePath, durationText) {
-            if (!win.armed) return;
+            if (!win.armed || !win.isFocusedMonitor) return;
+            if (win.panel === "recorder") win.collapse();
             win.lastSavedRecFile = filePath || "";
             win.lastSavedRecDur = durationText || "0:00";
             win.showOsd("rec_saved");
@@ -581,11 +620,6 @@ PanelWindow {
             if (!win.isFocusedMonitor) return;
             win.cyclePanel(delta);
         }
-    }
-
-    SystemClock {
-        id: clock
-        precision: IslandPrefs.showSeconds ? SystemClock.Seconds : SystemClock.Minutes
     }
 
     // ───────── Dimensions ─────────
@@ -1041,7 +1075,7 @@ PanelWindow {
                                 anchors.left: parent.left
                                 anchors.leftMargin: Theme.px(8) * homeView.p
                                 anchors.verticalCenter: parent.verticalCenter
-                                timeString: Qt.formatTime(clock.date, IslandPrefs.showSeconds ? "HH:mm:ss" : "HH:mm")
+                                timeString: Clock.timeText
                                 fontSize: Theme.px(17)
                                 fontWeight: homeView.p > 0.5 ? Font.Bold : Font.DemiBold
                                 textColor: Theme.text
@@ -1055,7 +1089,7 @@ PanelWindow {
                                 anchors.leftMargin: clockText.implicitWidth * clockText.scale + Theme.px(7)
                                 anchors.verticalCenter: parent.verticalCenter
                                 opacity: homeView.dashAlpha
-                                text: clock.date.toLocaleDateString(Qt.locale("en_US"), "ddd d MMM").replace(/\./g, "").toUpperCase()
+                                text: Clock.dateText
                                 color: Theme.text2
                                 font.family: Theme.fontFamily
                                 font.pixelSize: Theme.px(10)

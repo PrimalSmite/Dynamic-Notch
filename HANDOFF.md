@@ -72,11 +72,13 @@
   - `services/Calculator.qml`: запятая ломает `min(1,2)`/`log(2,8)`, `sin -30°` → `NaN`.
   - `components/Workspaces.qml`: захардкожен `hl.dsp.focus` без фолбэка на стандартный `workspace <id>`.
 
-### P1 — Производительность и память
-- Убрать 20 Гц блокирующий polling (`blockLoading: true`) в `services/Keyboard.qml` и `blockLoading: true` в `services/SysInfo.qml`.
-- Ленивый `Loader` по `kind` в `components/LiveSlotContent.qml` и пауза `RollingClock` при `!visible`.
-- Защита от бесконечного рестарта `wl-paste` в `services/Clipboard.qml` (backoff).
-- Вынести полноэкранный прозрачный backdrop из постоянного `PanelWindow` для экономии VRAM/RAM.
+### P1 — Производительность и память ✅ Выполнено
+- ~~Убрать 20 Гц блокирующий polling в `services/Keyboard.qml` и `blockLoading: true` в `services/SysInfo.qml`~~ (переведено на async `FileView`).
+- ~~Ленивый `Loader` по `kind` в `components/LiveSlotContent.qml` и пауза `RollingClock` при `!visible`~~ (сделано).
+- ~~Защита от бесконечного рестарта `wl-paste` в `services/Clipboard.qml` и сброс `levels` в `services/Spectrum.qml`~~ (сделано).
+- ~~Остановить холостой 90 мс таймер в `panels/RecorderPanel.qml`~~ (тикает только при `Recorder.recording`).
+- ~~Вынести полноэкранный backdrop из постоянного `PanelWindow` в `LazyLoader` + ограничить статическую `implicitHeight` в `Island.qml` до `Theme.px(660)`~~ (сделано).
+- ~~Общий singleton `services/Clock.qml`, кэш превью в `panels/WallpaperPanel.qml`, пропуск обновлений `win.notif`/track-impulse на неактивных мониторах~~ (сделано).
 
 ### P2 — Недоделанные фичи и UX
 - **Довести до конца `SettingsWindow.qml`** (сейчас WIP) и допилить/решить судьбу **Duo-режима** (`DuoBubble`).

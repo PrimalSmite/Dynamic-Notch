@@ -71,6 +71,10 @@ Dynamic Notch and comprehensive Control Center for Wayland (**Hyprland**), built
 | :---: | :---: |
 | <img src="assets/screenshots/29-instant-osd-gamepad-connected.png" width="400" alt="Gamepad Connected OSD" /><br><sub>**Gamepad Connected**: Instant notch feedback when a controller connects</sub> | <img src="assets/screenshots/30-instant-osd-gamepad-disconnected.png" width="400" alt="Gamepad Disconnected OSD" /><br><sub>**Gamepad Disconnected**: Instant notch feedback when a controller disconnects</sub> |
 
+| Recording Countdown ILA | |
+| :---: | :---: |
+| <img src="assets/screenshots/31-instant-osd-rec-countdown.png" width="400" alt="Recording Countdown ILA" /><br><sub>**Recording Countdown ILA**: Crisp white circular progress ring & countdown before screen recording starts</sub> | |
+
 ### Interactive Panels
 
 | Launcher & App Search | Integrated Scientific Calculator |

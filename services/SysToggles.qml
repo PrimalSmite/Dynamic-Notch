@@ -14,6 +14,7 @@ Singleton {
     property bool gameMode: false
     property bool hasHyprsunset: true
     property bool hasSystemdInhibit: true
+    property bool hasLuaConfig: false
 
     // Saved Hyprland option values before enabling Game Mode so disabling restores them cleanly
     property var _savedGameOpts: null
@@ -26,7 +27,8 @@ Singleton {
             "sh", "-c",
             "command -v hyprsunset >/dev/null 2>&1 && echo HS=1 || echo HS=0; " +
             "command -v systemd-inhibit >/dev/null 2>&1 && echo SI=1 || echo SI=0; " +
-            "pgrep -x hyprsunset >/dev/null 2>&1 && echo NL=1 || echo NL=0"
+            "pgrep -x hyprsunset >/dev/null 2>&1 && echo NL=1 || echo NL=0; " +
+            "[ -f \"${XDG_CONFIG_HOME:-$HOME/.config}/hypr/hyprland.lua\" ] && echo LUA=1 || echo LUA=0"
         ]
         stdout: StdioCollector {
             onStreamFinished: {
@@ -35,6 +37,7 @@ Singleton {
                     if (lines[i] === "HS=0") root.hasHyprsunset = false;
                     else if (lines[i] === "SI=0") root.hasSystemdInhibit = false;
                     else if (lines[i] === "NL=1") root.nightLight = true;
+                    else if (lines[i] === "LUA=1") root.hasLuaConfig = true;
                 }
             }
         }
@@ -109,10 +112,17 @@ Singleton {
                     root._savedGameOpts = ({});
                 }
                 if (root.gameMode) {
-                    Quickshell.execDetached([
-                        "hyprctl", "-r", "eval",
-                        "hl.config({ ['animations.enabled'] = false, ['decoration.blur.enabled'] = false, ['general.gaps_in'] = 0, ['general.gaps_out'] = 0 })"
-                    ]);
+                    if (root.hasLuaConfig) {
+                        Quickshell.execDetached([
+                            "hyprctl", "-r", "eval",
+                            "hl.config({ ['animations.enabled'] = false, ['decoration.blur.enabled'] = false, ['general.gaps_in'] = 0, ['general.gaps_out'] = 0 })"
+                        ]);
+                    } else {
+                        Quickshell.execDetached([
+                            "hyprctl", "--batch",
+                            "keyword animations:enabled 0 ; keyword decoration:blur:enabled 0 ; keyword general:gaps_in 0 ; keyword general:gaps_out 0"
+                        ]);
+                    }
                 }
             }
         }
@@ -160,14 +170,24 @@ Singleton {
             gameSaveProc.running = false;
             gameSaveProc.running = true;
         } else if (_savedGameOpts && Object.keys(_savedGameOpts).length > 0) {
-            const pairs = [];
-            for (const k in _savedGameOpts) {
-                const dk = k.replace(/:/g, ".");
-                const v = _savedGameOpts[k];
-                const lv = (typeof v === "boolean") ? (v ? "true" : "false") : String(v);
-                pairs.push("[\"" + dk + "\"] = " + lv);
+            if (hasLuaConfig) {
+                const pairs = [];
+                for (const k in _savedGameOpts) {
+                    const dk = k.replace(/:/g, ".");
+                    const v = _savedGameOpts[k];
+                    const lv = (typeof v === "boolean") ? (v ? "true" : "false") : String(v);
+                    pairs.push("[\"" + dk + "\"] = " + lv);
+                }
+                Quickshell.execDetached(["hyprctl", "-r", "eval", "hl.config({ " + pairs.join(", ") + " })"]);
+            } else {
+                const cmds = [];
+                for (const k in _savedGameOpts) {
+                    const v = _savedGameOpts[k];
+                    const kv = (typeof v === "boolean") ? (v ? "1" : "0") : String(v);
+                    cmds.push("keyword " + k + " " + kv);
+                }
+                Quickshell.execDetached(["hyprctl", "--batch", cmds.join(" ; ")]);
             }
-            Quickshell.execDetached(["hyprctl", "-r", "eval", "hl.config({ " + pairs.join(", ") + " })"]);
             _savedGameOpts = null;
         } else {
             Quickshell.execDetached(["hyprctl", "reload"]);
