@@ -6,9 +6,11 @@ import QtQuick
 Singleton {
     id: t
 
-    // ── Interface Scale ──
+    // ── Interface Scale & Font Scale ──
     readonly property real s: IslandPrefs.uiScale
+    readonly property real fontScale: IslandPrefs.fontSize / 13.0
     function px(v) { return Math.round(v * s); }
+    function fpx(v) { return Math.max(8, Math.round(v * s * fontScale)); }
 
     // ── Fonts ──
     readonly property string fontFamily: IslandPrefs.fontFamily
@@ -61,8 +63,13 @@ Singleton {
     readonly property color track: Qt.rgba(1, 1, 1, 0.14)
     readonly property color divider: Qt.rgba(1, 1, 1, 0.10)
 
-    // ── Premium control base (neutral matte-white foundation) ──
-    readonly property color controlFill: "#FFFFFF"
+    // ── Premium control base (user-configurable accent, default matte-white) ──
+    readonly property color controlFill: IslandPrefs.accentColor
+    readonly property color textOnAccent: {
+        const c = Qt.color(controlFill);
+        const lum = 0.299 * c.r + 0.587 * c.g + 0.114 * c.b;
+        return lum > 0.58 ? "#000000" : "#FFFFFF";
+    }
     readonly property color controlTrack: Qt.rgba(1, 1, 1, 0.14)
     readonly property color controlMuted: Qt.rgba(1, 1, 1, 0.25)
 

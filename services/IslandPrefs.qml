@@ -22,6 +22,7 @@ Singleton {
     property real uiScale: 1.15
     property int fontSize: 13
     property string fontFamily: "SF Pro Display"
+    property string accentColor: "#FFFFFF"
 
     // ── Live Activity Wings Preferences ──
     property bool liveWingsEnabled: true
@@ -88,6 +89,8 @@ Singleton {
                     root.fontSize = Math.max(9, Math.min(20, Math.round(data.fontSize)));
                 if (data.fontFamily !== undefined && typeof data.fontFamily === "string" && data.fontFamily.length > 0)
                     root.fontFamily = data.fontFamily;
+                if (data.accentColor !== undefined && typeof data.accentColor === "string" && /^#[0-9A-Fa-f]{6}$/.test(data.accentColor))
+                    root.accentColor = data.accentColor;
                 if (data.liveWingsEnabled !== undefined) root.liveWingsEnabled = !!data.liveWingsEnabled;
                 if (data.liveActivityStyle === "duo" || data.liveActivityStyle === "inline") root.liveActivityStyle = data.liveActivityStyle;
                 if (data.liveMediaEnabled !== undefined) root.liveMediaEnabled = !!data.liveMediaEnabled;
@@ -124,6 +127,7 @@ Singleton {
             uiScale: root.uiScale,
             fontSize: root.fontSize,
             fontFamily: root.fontFamily,
+            accentColor: root.accentColor,
             liveWingsEnabled: root.liveWingsEnabled,
             liveActivityStyle: root.liveActivityStyle,
             liveMediaEnabled: root.liveMediaEnabled,
@@ -223,6 +227,43 @@ Singleton {
     function togglePref(key) {
         if (_toggleableBoolKeys.indexOf(key) === -1) return;
         root[key] = !root[key];
+        save();
+    }
+
+    function setAccentColor(hex) {
+        if (typeof hex !== "string" || !/^#[0-9A-Fa-f]{6}$/.test(hex)) return;
+        root.accentColor = hex.toUpperCase();
+        save();
+    }
+
+    function resetDefaults() {
+        root.showSeconds = false;
+        root.compactWidget = "weather";
+        root.showVolumeOsd = true;
+        root.showLayoutOsd = true;
+        root.autoCollapse = true;
+        root.hideInGames = true;
+        root.showOsdInGames = false;
+        root.uiScale = 1.15;
+        root.fontSize = 13;
+        root.fontFamily = "SF Pro Display";
+        root.accentColor = "#FFFFFF";
+        root.liveWingsEnabled = true;
+        root.liveActivityStyle = "inline";
+        root.liveMediaEnabled = true;
+        root.liveMediaShowTitle = false;
+        root.liveClipboardPulse = true;
+        root.liveClipboardPreview = false;
+        root.liveMicPrivacy = true;
+        root.liveThermalAlert = true;
+        root.liveSystemModes = true;
+        root.liveAudioMuted = true;
+        root.liveCapsLock = true;
+        root.liveTrackOsd = true;
+        root.liveModeOsd = true;
+        root.liveGamepadOsd = true;
+        root.liveAmbientGlow = true;
+        root.recCountdown = 3;
         save();
     }
 }

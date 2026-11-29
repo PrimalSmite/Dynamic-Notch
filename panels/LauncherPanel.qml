@@ -58,12 +58,24 @@ Item {
         return all;
     }
 
+    readonly property var settingsAppEntry: ({
+        id: "dynamic-notch-settings",
+        name: "System & Hyprland Settings",
+        genericName: "Настройки системы, острова и Hyprland",
+        icon: "preferences-system",
+        execute: function() { HyprConf.openWindow("island"); }
+    })
+
     readonly property var filtered: {
         const q = query.trim().toLowerCase();
-        if (q === "") return defaultSortedApps.slice(0, 40);
+        if (q === "") return defaultSortedApps.slice(0, 39).concat([settingsAppEntry]);
 
         const all = Apps.allEntries;
         const matches = [];
+        const settingsKw = "system hyprland settings настройки системы острова мониторы";
+        if (settingsKw.indexOf(q) >= 0) {
+            matches.push({ entry: settingsAppEntry, starts: 1, score: 9999 });
+        }
         for (let i = 0; i < all.length; i++) {
             const e = all[i];
             const name = (e.name || "").toLowerCase();

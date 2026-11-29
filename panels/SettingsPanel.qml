@@ -258,6 +258,46 @@ Item {
         anchors.fill: parent
         spacing: Theme.px(8)
 
+        // ── Open Standalone Full Settings App Button ──
+        Rectangle {
+            width: parent.width
+            height: Theme.px(30)
+            radius: Theme.px(9)
+            color: openFullMa.containsMouse ? Theme.controlFill : Qt.rgba(1, 1, 1, 0.08)
+            border.width: 1
+            border.color: Theme.controlFill
+
+            Row {
+                anchors.centerIn: parent
+                spacing: Theme.px(6)
+                Icon {
+                    anchors.verticalCenter: parent.verticalCenter
+                    name: "open_in_new"
+                    size: Theme.px(14)
+                    color: openFullMa.containsMouse ? Theme.textOnAccent : Theme.text
+                }
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "Все настройки системы и Hyprland"
+                    color: openFullMa.containsMouse ? Theme.textOnAccent : Theme.text
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.px(11)
+                    font.weight: Font.DemiBold
+                }
+            }
+
+            MouseArea {
+                id: openFullMa
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: {
+                    HyprConf.openWindow("island");
+                    if (root.host) root.host.collapse();
+                }
+            }
+        }
+
         // ── Top Segmented Tab Switcher [Notch & UI | Controls | System] ──
         Rectangle {
             width: parent.width

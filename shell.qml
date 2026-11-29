@@ -104,6 +104,11 @@ ShellRoot {
         Island {}
     }
 
+    LazyLoader {
+        active: HyprConf.windowOpen
+        SettingsWindow {}
+    }
+
     Component.onCompleted: {
         void Clipboard.count;
     }

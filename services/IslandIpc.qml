@@ -64,5 +64,7 @@ Singleton {
             Clipboard.suppressCopied(1500);
             SysToggles.screenshotTaken(mode || "region");
         }
+        function settingsApp() { HyprConf.toggleWindow("island"); }
+        function openSettingsCategory(cat: string) { HyprConf.openWindow(cat || "island"); }
     }
 }

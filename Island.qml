@@ -669,7 +669,7 @@ PanelWindow {
                                               : win.lastOsd === "screenshot" ? Theme.px(268)
                                               : (win.lastOsd === "clipboard" && IslandPrefs.liveClipboardPreview && Clipboard.lastKind === "url") ? Theme.px(258)
                                               : (win.lastOsd === "clipboard" && IslandPrefs.liveClipboardPreview && Clipboard.lastPreview !== "") ? Theme.px(244)
-                                              : win.lastOsd === "rec_saved" ? Theme.px(264)
+                                              : win.lastOsd === "rec_saved" ? Theme.px(296)
                                               : win.lastOsd === "gamepad" ? Theme.px(268)
                                               : win.lastOsd === "sink" ? Theme.px(244)
                                               : win.isInstantOsd ? win.instantOsdW
@@ -679,12 +679,13 @@ PanelWindow {
                         : win.mode === "dashboard" ? Theme.stripH
                         : win.mode === "osd" ? (win.lastOsd === "notif" ? Theme.notifH
                                               : win.lastOsd === "track" ? win.trackOsdH
+                                              : win.lastOsd === "rec_saved" ? Theme.px(72)
                                               : win.isInstantOsd ? Theme.compactH
                                               : Theme.osdH)
                         : Theme.compactH + (compactHovered ? Theme.hoverGrowH : 0)) + ((win.mode === "compact" || win.mode === "osd") ? _volStretchH : 0)
         transform: Translate { x: (win.mode === "compact" || win.mode === "osd") ? notch._volNudgeX : 0 }
         property real rad: (win.mode === "dashboard" || win.mode === "panel") ? Theme.expandedRadius
-                         : (win.mode === "osd" && win.lastOsd === "track") ? Theme.px(24)
+                         : (win.mode === "osd" && (win.lastOsd === "track" || win.lastOsd === "rec_saved")) ? Theme.px(24)
                          : Theme.compactRadius + (compactHovered ? Theme.px(2) : 0)
         property real cw: win.compactW + (compactHovered ? Theme.hoverGrowW : 0)
         property real ch: Theme.compactH + (compactHovered ? Theme.hoverGrowH : 0)
@@ -1674,13 +1675,14 @@ PanelWindow {
                      : win.lastOsd === "screenshot" ? Theme.px(268)
                      : (win.lastOsd === "clipboard" && IslandPrefs.liveClipboardPreview && Clipboard.lastKind === "url") ? Theme.px(258)
                      : (win.lastOsd === "clipboard" && IslandPrefs.liveClipboardPreview && Clipboard.lastPreview !== "") ? Theme.px(244)
-                     : win.lastOsd === "rec_saved" ? Theme.px(264)
+                     : win.lastOsd === "rec_saved" ? Theme.px(296)
                      : win.lastOsd === "gamepad" ? Theme.px(268)
                      : win.lastOsd === "sink" ? Theme.px(244)
                      : win.isInstantOsd ? win.instantOsdW
                      : Theme.osdW
                 height: win.lastOsd === "notif" ? Theme.notifH
                       : win.lastOsd === "track" ? win.trackOsdH
+                      : win.lastOsd === "rec_saved" ? Theme.px(72)
                       : win.isInstantOsd ? Theme.compactH
                       : Theme.osdH
                 anchors.horizontalCenter: parent.horizontalCenter
@@ -2509,54 +2511,50 @@ PanelWindow {
 
                     Row {
                         anchors.centerIn: parent
-                        spacing: Theme.px(9)
+                        spacing: Theme.px(10)
 
-                        Item {
+                        ProgressRing {
                             anchors.verticalCenter: parent.verticalCenter
-                            width: Theme.px(22)
-                            height: Theme.px(22)
-
-                            ProgressRing {
-                                anchors.centerIn: parent
-                                size: Theme.px(22)
-                                strokeWidth: Theme.px(2)
-                                value: Recorder.countdownTotal > 0 ? Recorder.countdownLeft / Recorder.countdownTotal : 0
-                                fillColor: Theme.red
-                                trackColor: Qt.rgba(1, 0.27, 0.23, 0.24)
-                            }
-                            Text {
-                                id: cdNum
-                                anchors.centerIn: parent
-                                text: Recorder.countdownLeft
-                                color: Theme.text
-                                font.family: Theme.fontFamily
-                                font.pixelSize: Theme.px(11)
-                                font.weight: Font.Bold
-                                font.features: { "tnum": 1 }
-
-                                Connections {
-                                    target: Recorder
-                                    function onCountdownTick() { if (recCdSlot.active) cdNumPop.restart(); }
-                                }
-                                SpringAnimation {
-                                    id: cdNumPop
-                                    target: cdNum
-                                    property: "scale"
-                                    from: 1.5
-                                    to: 1.0
-                                    spring: Theme.springK
-                                    damping: Theme.springDamp
-                                    epsilon: 0.01
-                                }
-                            }
+                            size: Theme.px(20)
+                            strokeWidth: Theme.px(2.5)
+                            value: Recorder.countdownTotal > 0 ? Recorder.countdownLeft / Recorder.countdownTotal : 0
+                            fillColor: Theme.text
+                            trackColor: Qt.rgba(1, 1, 1, 0.22)
                         }
+
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
-                            text: "Recording in…"
+                            text: "Recording"
                             color: Theme.text
                             font.family: Theme.fontFamily
                             font.pixelSize: Theme.px(13)
                             font.weight: Font.DemiBold
+                        }
+
+                        Text {
+                            id: cdNum
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: Recorder.countdownLeft
+                            color: Theme.text
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Theme.px(15)
+                            font.weight: Font.Bold
+                            font.features: { "tnum": 1 }
+
+                            Connections {
+                                target: Recorder
+                                function onCountdownTick() { if (recCdSlot.active) cdNumPop.restart(); }
+                            }
+                            SpringAnimation {
+                                id: cdNumPop
+                                target: cdNum
+                                property: "scale"
+                                from: 1.45
+                                to: 1.0
+                                spring: Theme.springK
+                                damping: Theme.springDamp
+                                epsilon: 0.01
+                            }
                         }
                     }
                 }
@@ -2631,91 +2629,123 @@ PanelWindow {
                     kind: "rec_saved"
 
                     Row {
-                        anchors.centerIn: parent
-                        spacing: Theme.px(8)
+                        anchors.fill: parent
+                        anchors.leftMargin: Theme.px(18)
+                        anchors.rightMargin: Theme.px(16)
+                        spacing: Theme.px(12)
 
-                        Icon {
-                            id: recSavedIcon
+                        Column {
                             anchors.verticalCenter: parent.verticalCenter
-                            name: "check_circle"
-                            size: Theme.px(15)
-                            color: Theme.green
+                            width: parent.width - recSavedActions.width - parent.spacing
+                            spacing: Theme.px(3)
 
-                            Connections {
-                                target: recSavedSlot
-                                function onActiveChanged() { if (recSavedSlot.active) recSavedPop.restart(); }
-                            }
-                            SpringAnimation {
-                                id: recSavedPop
-                                target: recSavedIcon
-                                property: "scale"
-                                from: 0.65
-                                to: 1.0
-                                spring: Theme.springK
-                                damping: Theme.springDamp
-                                epsilon: 0.01
-                            }
-                        }
-                        Text {
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: "Saved · " + win.lastSavedRecDur
-                            color: Theme.text
-                            font.family: Theme.fontFamily
-                            font.pixelSize: Theme.px(13)
-                            font.weight: Font.DemiBold
-                            font.features: { "tnum": 1 }
-                        }
-                        Rectangle {
-                            anchors.verticalCenter: parent.verticalCenter
-                            height: Theme.px(22)
-                            width: Theme.px(22)
-                            radius: height / 2
-                            color: recPlayMa.containsMouse ? Qt.rgba(1, 1, 1, 0.18) : Qt.rgba(1, 1, 1, 0.09)
-                            scale: recPlayMa.pressed ? 0.90 : 1.0
-                            Behavior on scale { Spring { epsilon: 0.01 } }
+                            Row {
+                                spacing: Theme.px(7)
 
-                            Icon {
-                                anchors.centerIn: parent
-                                name: "play_arrow"
-                                size: Theme.px(13)
-                                color: Theme.green
-                            }
-                            MouseArea {
-                                id: recPlayMa
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: mouse => {
-                                    mouse.accepted = true;
-                                    if (win.lastSavedRecFile !== "") Quickshell.execDetached(["xdg-open", win.lastSavedRecFile]);
-                                    win.osd = "";
+                                Rectangle {
+                                    id: recSavedIcon
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: Theme.px(9)
+                                    height: Theme.px(9)
+                                    radius: width / 2
+                                    color: "#FF6B4A"
+
+                                    Connections {
+                                        target: recSavedSlot
+                                        function onActiveChanged() { if (recSavedSlot.active) recSavedPop.restart(); }
+                                    }
+                                    SpringAnimation {
+                                        id: recSavedPop
+                                        target: recSavedIcon
+                                        property: "scale"
+                                        from: 0.55
+                                        to: 1.0
+                                        spring: Theme.springK
+                                        damping: Theme.springDamp
+                                        epsilon: 0.01
+                                    }
+                                }
+
+                                Text {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: win.lastSavedRecDur
+                                    color: "#FF6B4A"
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: Theme.px(13)
+                                    font.weight: Font.Bold
+                                    font.features: { "tnum": 1 }
                                 }
                             }
-                        }
-                        Rectangle {
-                            anchors.verticalCenter: parent.verticalCenter
-                            height: Theme.px(22)
-                            width: Theme.px(22)
-                            radius: height / 2
-                            color: recDirMa.containsMouse ? Qt.rgba(1, 1, 1, 0.18) : Qt.rgba(1, 1, 1, 0.09)
-                            scale: recDirMa.pressed ? 0.90 : 1.0
-                            Behavior on scale { Spring { epsilon: 0.01 } }
 
-                            Icon {
-                                anchors.centerIn: parent
-                                name: "folder_open"
-                                size: Theme.px(12)
+                            Text {
+                                width: parent.width
+                                text: "Recording Saved"
                                 color: Theme.text
+                                font.family: Theme.fontFamily
+                                font.pixelSize: Theme.px(14)
+                                font.weight: Font.DemiBold
+                                elide: Text.ElideRight
                             }
-                            MouseArea {
-                                id: recDirMa
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: mouse => {
-                                    mouse.accepted = true;
-                                    Quickshell.execDetached(["xdg-open", Recorder.outDir]);
-                                    win.osd = "";
+                        }
+
+                        Row {
+                            id: recSavedActions
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: Theme.px(8)
+
+                            Rectangle {
+                                anchors.verticalCenter: parent.verticalCenter
+                                height: Theme.px(32)
+                                width: Theme.px(32)
+                                radius: height / 2
+                                color: recPlayMa.containsMouse ? Qt.rgba(1, 1, 1, 0.20) : Qt.rgba(1, 1, 1, 0.11)
+                                scale: recPlayMa.pressed ? 0.90 : 1.0
+                                Behavior on scale { Spring { epsilon: 0.01 } }
+
+                                Icon {
+                                    anchors.centerIn: parent
+                                    name: "play_arrow"
+                                    size: Theme.px(17)
+                                    color: Theme.text
+                                }
+                                MouseArea {
+                                    id: recPlayMa
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: mouse => {
+                                        mouse.accepted = true;
+                                        if (win.lastSavedRecFile !== "") Quickshell.execDetached(["xdg-open", win.lastSavedRecFile]);
+                                        win.osd = "";
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                anchors.verticalCenter: parent.verticalCenter
+                                height: Theme.px(32)
+                                width: Theme.px(32)
+                                radius: height / 2
+                                color: recDirMa.containsMouse ? Qt.rgba(1, 1, 1, 0.20) : Qt.rgba(1, 1, 1, 0.11)
+                                scale: recDirMa.pressed ? 0.90 : 1.0
+                                Behavior on scale { Spring { epsilon: 0.01 } }
+
+                                Icon {
+                                    anchors.centerIn: parent
+                                    name: "folder_open"
+                                    size: Theme.px(16)
+                                    color: Theme.text
+                                }
+                                MouseArea {
+                                    id: recDirMa
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: mouse => {
+                                        mouse.accepted = true;
+                                        Quickshell.execDetached(["xdg-open", Recorder.outDir]);
+                                        win.osd = "";
+                                    }
                                 }
                             }
                         }
