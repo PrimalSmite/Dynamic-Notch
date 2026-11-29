@@ -341,7 +341,7 @@ Row {
                     anchors.centerIn: parent
                     width: parent.width
                     height: parent.height
-                    rotation: Timers.mode === "stopwatch" ? (Timers.elapsedSec * 6) : -40
+                    rotation: Timers.mode === "stopwatch" ? (Timers.elapsedSec * 6) : (Timers.progress * 360)
                     Behavior on rotation { Spring { epsilon: 0.5 } }
 
                     Rectangle {

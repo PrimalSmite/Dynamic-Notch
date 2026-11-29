@@ -87,29 +87,31 @@ Singleton {
     Process {
         id: gameSaveProc
         command: [
-            "sh", "-c",
-            "for opt in animations:enabled decoration:blur:enabled general:gaps_in general:gaps_out; do " +
-            "  val=$(hyprctl getoption \"$opt\" 2>/dev/null | awk '/^(int|custom type):/{sub(/^[^:]+:[[:space:]]*/, \"\"); print; exit}'); " +
-            "  printf '%s=%s\\n' \"$opt\" \"$val\"; " +
-            "done"
+            "python3", "-c",
+            "import subprocess, json\n" +
+            "opts = ['animations:enabled', 'decoration:blur:enabled', 'general:gaps_in', 'general:gaps_out']\n" +
+            "saved = {}\n" +
+            "for o in opts:\n" +
+            "    try:\n" +
+            "        out = subprocess.check_output(['hyprctl', 'getoption', o, '-j'], text=True)\n" +
+            "        obj = json.loads(out)\n" +
+            "        if 'bool' in obj: saved[o] = bool(obj['bool'])\n" +
+            "        elif 'int' in obj: saved[o] = int(obj['int'])\n" +
+            "        elif 'css' in obj: saved[o] = int(str(obj['css']).split()[0])\n" +
+            "    except Exception: pass\n" +
+            "print(json.dumps(saved))"
         ]
         stdout: StdioCollector {
             onStreamFinished: {
-                const saved = {};
-                const lines = text.trim().split("\n");
-                for (let i = 0; i < lines.length; i++) {
-                    const idx = lines[i].indexOf("=");
-                    if (idx > 0) {
-                        const k = lines[i].slice(0, idx);
-                        const v = lines[i].slice(idx + 1).trim();
-                        if (v.length > 0) saved[k] = v;
-                    }
+                try {
+                    root._savedGameOpts = JSON.parse(text.trim() || "{}");
+                } catch (e) {
+                    root._savedGameOpts = ({});
                 }
-                root._savedGameOpts = saved;
                 if (root.gameMode) {
                     Quickshell.execDetached([
-                        "hyprctl", "--batch",
-                        "keyword animations:enabled 0 ; keyword decoration:blur:enabled 0 ; keyword general:gaps_in 0 ; keyword general:gaps_out 0"
+                        "hyprctl", "-r", "eval",
+                        "hl.config({ ['animations.enabled'] = false, ['decoration.blur.enabled'] = false, ['general.gaps_in'] = 0, ['general.gaps_out'] = 0 })"
                     ]);
                 }
             }
@@ -158,11 +160,14 @@ Singleton {
             gameSaveProc.running = false;
             gameSaveProc.running = true;
         } else if (_savedGameOpts && Object.keys(_savedGameOpts).length > 0) {
-            const parts = [];
+            const pairs = [];
             for (const k in _savedGameOpts) {
-                parts.push("keyword " + k + " " + _savedGameOpts[k]);
+                const dk = k.replace(/:/g, ".");
+                const v = _savedGameOpts[k];
+                const lv = (typeof v === "boolean") ? (v ? "true" : "false") : String(v);
+                pairs.push("[\"" + dk + "\"] = " + lv);
             }
-            Quickshell.execDetached(["hyprctl", "--batch", parts.join(" ; ")]);
+            Quickshell.execDetached(["hyprctl", "-r", "eval", "hl.config({ " + pairs.join(", ") + " })"]);
             _savedGameOpts = null;
         } else {
             Quickshell.execDetached(["hyprctl", "reload"]);

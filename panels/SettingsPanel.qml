@@ -246,10 +246,20 @@ Item {
 
     Timer {
         id: brightDebounce
-        interval: 300
+        interval: 120
         onTriggered: {
             const val = Math.round(root.brightness * 100);
-            Quickshell.execDetached(["sh", "-c", "command -v brightnessctl >/dev/null 2>&1 && brightnessctl set " + val + "% >/dev/null 2>&1; command -v ddcutil >/dev/null 2>&1 && ddcutil setvcp 10 " + val + " --noverify >/dev/null 2>&1 &"]);
+            Quickshell.execDetached([
+                "sh", "-c",
+                "if [ -n \"$(ls -A /sys/class/backlight 2>/dev/null)\" ] && command -v brightnessctl >/dev/null 2>&1; then " +
+                "  brightnessctl -c backlight set " + val + "% >/dev/null 2>&1; " +
+                "fi; " +
+                "if command -v ddcutil >/dev/null 2>&1; then " +
+                "  for b in $(ddcutil detect --brief 2>/dev/null | sed -n 's/.*\\/dev\\/i2c-\\([0-9]*\\).*/\\1/p'); do " +
+                "    ddcutil --bus \"$b\" --noverify --sleep-multiplier .1 setvcp 10 " + val + " >/dev/null 2>&1 & " +
+                "  done; " +
+                "fi"
+            ]);
         }
     }
 
@@ -278,7 +288,7 @@ Item {
                 }
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
-                    text: "Все настройки системы и Hyprland"
+                    text: "All System & Hyprland Settings"
                     color: openFullMa.containsMouse ? Theme.textOnAccent : Theme.text
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.px(11)
@@ -874,15 +884,17 @@ Item {
 
                         Repeater {
                             model: [
-                                { id: "inline", name: "Inside Notch", icon: "splitscreen_left" },
-                                { id: "duo",    name: "Duo Circles",  icon: "hdr_strong" }
+                                { id: "inline", name: "Inside Notch", icon: "splitscreen_left", wip: false },
+                                { id: "duo",    name: "Duo (not working yet)",  icon: "hdr_strong", wip: true }
                             ]
                             delegate: Rectangle {
                                 required property var modelData
-                                readonly property bool active: IslandPrefs.liveActivityStyle === modelData.id
+                                readonly property bool active: !modelData.wip && IslandPrefs.liveActivityStyle === modelData.id
                                 width: (parent.width - Theme.px(6)) / 2
                                 height: Theme.px(30)
                                 radius: Theme.px(9)
+                                opacity: modelData.wip ? 0.45 : 1.0
+                                enabled: !modelData.wip
                                 color: active ? Theme.controlFill : Qt.rgba(1, 1, 1, 0.05)
 
                                 Row {
@@ -924,6 +936,7 @@ Item {
                             model: [
                                 { key: "liveMediaEnabled",   name: "Media Art & Wave", icon: "music_note" },
                                 { key: "liveMediaShowTitle", name: "Track Title",      icon: "title" },
+                                { key: "liveRecorder",       name: "Screen Recorder",  icon: "videocam" },
                                 { key: "liveClipboardPulse",   name: "Clipboard OSD",     icon: "content_paste" },
                                 { key: "liveClipboardPreview", name: "Clipboard Preview", icon: "preview" },
                                 { key: "liveMicPrivacy",     name: "Mic Privacy",      icon: "mic" },

@@ -122,7 +122,7 @@ Singleton {
         if (!IslandPrefs.liveWingsEnabled) return [];
         const list = [];
 
-        if (Recorder.recording) {
+        if (IslandPrefs.liveRecorder && Recorder.recording) {
             list.push("recorder");
         }
         if (Keyboard.submap !== "") {

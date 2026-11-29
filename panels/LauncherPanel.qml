@@ -61,7 +61,7 @@ Item {
     readonly property var settingsAppEntry: ({
         id: "dynamic-notch-settings",
         name: "System & Hyprland Settings",
-        genericName: "Настройки системы, острова и Hyprland",
+        genericName: "System, Island & Hyprland Settings",
         icon: "preferences-system",
         execute: function() { HyprConf.openWindow("island"); }
     })
@@ -72,7 +72,7 @@ Item {
 
         const all = Apps.allEntries;
         const matches = [];
-        const settingsKw = "system hyprland settings настройки системы острова мониторы";
+        const settingsKw = "system hyprland settings island monitors display audio keybinds";
         if (settingsKw.indexOf(q) >= 0) {
             matches.push({ entry: settingsAppEntry, starts: 1, score: 9999 });
         }

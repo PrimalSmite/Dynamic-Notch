@@ -25,6 +25,7 @@ Singleton {
 
     function closeWindow() {
         windowOpen = false;
+        binds = [];
     }
 
     function toggleWindow(category) {
@@ -150,33 +151,35 @@ Singleton {
         if (varKey) updateVariableLua(varKey, val);
     }
 
+    function _toLuaVal(v) {
+        if (typeof v === "boolean") return v ? "true" : "false";
+        if (typeof v === "number") return String(v);
+        return "\"" + String(v).replace(/\\/g, "\\\\").replace(/"/g, "\\\"") + "\"";
+    }
+
     function _flushKeywords() {
         const keys = Object.keys(_pendingKeywords);
         if (keys.length === 0) return;
-        const cmds = [];
+        const pairs = [];
         for (let i = 0; i < keys.length; i++) {
             const k = keys[i];
-            const v = _pendingKeywords[k];
-            let s = String(v);
-            if (typeof v === "boolean") s = v ? "1" : "0";
-            cmds.push("keyword " + k + " " + s);
+            const dotKey = k.replace(/:/g, ".");
+            pairs.push("[\"" + dotKey + "\"] = " + _toLuaVal(_pendingKeywords[k]));
         }
         _pendingKeywords = ({});
-        Quickshell.execDetached(["hyprctl", "--batch", cmds.join(" ; ")]);
+        Quickshell.execDetached(["hyprctl", "-r", "eval", "hl.config({ " + pairs.join(", ") + " })"]);
     }
 
     function applyAllOverrides() {
         const keys = Object.keys(_overrides);
         if (keys.length === 0) return;
-        const cmds = [];
+        const pairs = [];
         for (let i = 0; i < keys.length; i++) {
             const k = keys[i];
-            const v = _overrides[k];
-            let s = String(v);
-            if (typeof v === "boolean") s = v ? "1" : "0";
-            cmds.push("keyword " + k + " " + s);
+            const dotKey = k.replace(/:/g, ".");
+            pairs.push("[\"" + dotKey + "\"] = " + _toLuaVal(_overrides[k]));
         }
-        Quickshell.execDetached(["hyprctl", "--batch", cmds.join(" ; ")]);
+        Quickshell.execDetached(["hyprctl", "-r", "eval", "hl.config({ " + pairs.join(", ") + " })"]);
     }
 
     function applyCursor(theme, size) {
@@ -194,30 +197,24 @@ Singleton {
 
     function applyMonitor(cfg) {
         if (!cfg || !cfg.name) return;
-        // Inline hyprctl keyword monitor supports: mode, pos, scale, transform, bitdepth, vrr, cm, sdrbrightness, sdrsaturation
-        let spec = cfg.name + ",";
-        if (cfg.disabled) {
-            spec += "disable";
-        } else {
-            spec += (cfg.mode || "preferred") + ",";
-            spec += (cfg.position || "auto") + ",";
-            spec += String(cfg.scale !== undefined ? cfg.scale : 1);
-            if (cfg.transform !== undefined && cfg.transform !== 0)
-                spec += ",transform," + cfg.transform;
-            if (cfg.bitdepth === 10)
-                spec += ",bitdepth,10";
-            else if (cfg.bitdepth === 8)
-                spec += ",bitdepth,8";
-            if (cfg.vrr !== undefined)
-                spec += ",vrr," + cfg.vrr;
-            if (cfg.cm && cfg.cm.length > 0)
-                spec += ",cm," + cfg.cm;
-            if (cfg.sdrbrightness !== undefined)
-                spec += ",sdrbrightness," + Number(cfg.sdrbrightness).toFixed(2);
-            if (cfg.sdrsaturation !== undefined)
-                spec += ",sdrsaturation," + Number(cfg.sdrsaturation).toFixed(2);
+        const fields = ["output = " + _toLuaVal(cfg.name), "disabled = " + (cfg.disabled ? "true" : "false")];
+        if (!cfg.disabled) {
+            if (cfg.mode) fields.push("mode = " + _toLuaVal(cfg.mode));
+            if (cfg.position) fields.push("position = " + _toLuaVal(cfg.position));
+            if (cfg.scale !== undefined) fields.push("scale = " + Number(cfg.scale));
+            if (cfg.transform !== undefined && cfg.transform !== 0) fields.push("transform = " + Math.round(cfg.transform));
+            if (cfg.bitdepth !== undefined) fields.push("bitdepth = " + Math.round(cfg.bitdepth));
+            if (cfg.vrr !== undefined) fields.push("vrr = " + Math.round(cfg.vrr));
+            if (cfg.cm && cfg.cm.length > 0) fields.push("cm = " + _toLuaVal(cfg.cm));
+            if (cfg.sdrbrightness !== undefined) fields.push("sdrbrightness = " + Number(cfg.sdrbrightness).toFixed(2));
+            if (cfg.sdrsaturation !== undefined) fields.push("sdrsaturation = " + Number(cfg.sdrsaturation).toFixed(2));
+            if (cfg.sdr_min_luminance !== undefined) fields.push("sdr_min_luminance = " + Number(cfg.sdr_min_luminance).toFixed(3));
+            if (cfg.sdr_max_luminance !== undefined) fields.push("sdr_max_luminance = " + Math.round(cfg.sdr_max_luminance));
+            if (cfg.min_luminance !== undefined) fields.push("min_luminance = " + Number(cfg.min_luminance).toFixed(3));
+            if (cfg.max_luminance !== undefined) fields.push("max_luminance = " + Math.round(cfg.max_luminance));
+            if (cfg.max_avg_luminance !== undefined) fields.push("max_avg_luminance = " + Math.round(cfg.max_avg_luminance));
         }
-        Quickshell.execDetached(["hyprctl", "keyword", "monitor", spec]);
+        Quickshell.execDetached(["hyprctl", "-r", "eval", "hl.monitor({ " + fields.join(", ") + " })"]);
         _monitorOverrides[cfg.name] = cfg;
         saveProfile();
         _pendingGuiMon[cfg.name] = cfg;
@@ -253,7 +250,6 @@ Singleton {
         command: ["sh", "-c", "mkdir -p \"$1\" && if [ ! -f \"$2\" ]; then printf '%s' '{}' > \"$2\"; fi", "sh", root.configDir, root.profilePath]
         onExited: {
             profileFile.path = root.profilePath;
-            root.refreshAll();
         }
     }
 
@@ -644,60 +640,60 @@ Singleton {
             "kp = os.path.expanduser('~/.config/hypr/hyprland/keybinds.lua')\n" +
             "out = []\n" +
             "var_labels = {\n" +
-            "    'kbTerminal': ('Приложения', 'Открыть терминал'),\n" +
-            "    'kbBrowser': ('Приложения', 'Открыть браузер'),\n" +
-            "    'kbFileExplorer': ('Приложения', 'Файловый менеджер'),\n" +
-            "    'kbCloseWindow': ('Окна', 'Закрыть окно'),\n" +
-            "    'kbWindowFullscreen': ('Окна', 'Полный экран'),\n" +
-            "    'kbWindowBorderedFullscreen': ('Окна', 'Развернуть окно'),\n" +
-            "    'kbToggleWindowFloating': ('Окна', 'Плавающий режим'),\n" +
-            "    'kbPinWindow': ('Окна', 'Закрепить поверх всех'),\n" +
-            "    'kbWindowPip': ('Окна', 'Картинка в картинке (PiP)'),\n" +
-            "    'kbMoveWindow': ('Окна', 'Переместить окно'),\n" +
-            "    'kbResizeWindow': ('Окна', 'Изменить размер окна'),\n" +
-            "    'kbToggleGroup': ('Окна', 'Сгруппировать окно'),\n" +
-            "    'kbUngroup': ('Окна', 'Убрать из группы'),\n" +
-            "    'kbWindowGroupCycleNext': ('Окна', 'Следующее в группе'),\n" +
-            "    'kbWindowGroupCyclePrev': ('Окна', 'Предыдущее в группе'),\n" +
-            "    'kbGoToWs': ('Воркспейсы', 'Перейти на рабочий стол (+ 1..0)'),\n" +
-            "    'kbMoveWinToWs': ('Воркспейсы', 'Переместить окно на стол (+ 1..0)'),\n" +
-            "    'kbNextWs': ('Воркспейсы', 'Следующий рабочий стол'),\n" +
-            "    'kbPrevWs': ('Воркспейсы', 'Предыдущий рабочий стол'),\n" +
-            "    'kbSpecialWs': ('Воркспейсы', 'Скрытый рабочий стол'),\n" +
-            "    'kbMoveWinToWsSpecial': ('Воркспейсы', 'Окно в скрытый стол'),\n" +
-            "    'kbSystemMonitorWs': ('Воркспейсы', 'Системный монитор'),\n" +
-            "    'kbCommunicationWs': ('Воркспейсы', 'Мессенджеры'),\n" +
-            "    'kbLock': ('Система', 'Заблокировать экран'),\n" +
-            "    'kbScreenshotRegion': ('Скриншоты', 'Скриншот области'),\n" +
-            "    'kbScreenshotMonitor': ('Скриншоты', 'Скриншот монитора'),\n" +
-            "    'kbScreenshotWindow': ('Скриншоты', 'Скриншот окна'),\n" +
+            "    'kbTerminal': ('Apps', 'Open Terminal'),\n" +
+            "    'kbBrowser': ('Apps', 'Open Browser'),\n" +
+            "    'kbFileExplorer': ('Apps', 'File Manager'),\n" +
+            "    'kbCloseWindow': ('Windows', 'Close Window'),\n" +
+            "    'kbWindowFullscreen': ('Windows', 'Fullscreen'),\n" +
+            "    'kbWindowBorderedFullscreen': ('Windows', 'Maximize Window'),\n" +
+            "    'kbToggleWindowFloating': ('Windows', 'Toggle Floating'),\n" +
+            "    'kbPinWindow': ('Windows', 'Pin Window'),\n" +
+            "    'kbWindowPip': ('Windows', 'Picture-in-Picture (PiP)'),\n" +
+            "    'kbMoveWindow': ('Windows', 'Move Window'),\n" +
+            "    'kbResizeWindow': ('Windows', 'Resize Window'),\n" +
+            "    'kbToggleGroup': ('Windows', 'Toggle Group'),\n" +
+            "    'kbUngroup': ('Windows', 'Remove from Group'),\n" +
+            "    'kbWindowGroupCycleNext': ('Windows', 'Next in Group'),\n" +
+            "    'kbWindowGroupCyclePrev': ('Windows', 'Previous in Group'),\n" +
+            "    'kbGoToWs': ('Workspaces', 'Switch Workspace (+ 1..0)'),\n" +
+            "    'kbMoveWinToWs': ('Workspaces', 'Move Window to Workspace (+ 1..0)'),\n" +
+            "    'kbNextWs': ('Workspaces', 'Next Workspace'),\n" +
+            "    'kbPrevWs': ('Workspaces', 'Previous Workspace'),\n" +
+            "    'kbSpecialWs': ('Workspaces', 'Special Workspace'),\n" +
+            "    'kbMoveWinToWsSpecial': ('Workspaces', 'Move to Special Workspace'),\n" +
+            "    'kbSystemMonitorWs': ('Workspaces', 'System Monitor'),\n" +
+            "    'kbCommunicationWs': ('Workspaces', 'Communication Workspace'),\n" +
+            "    'kbLock': ('System', 'Lock Screen'),\n" +
+            "    'kbScreenshotRegion': ('Screenshots', 'Region Screenshot'),\n" +
+            "    'kbScreenshotMonitor': ('Screenshots', 'Monitor Screenshot'),\n" +
+            "    'kbScreenshotWindow': ('Screenshots', 'Window Screenshot'),\n" +
             "}\n" +
             "ipc_labels = {\n" +
-            "    'open launcher': 'Лаунчер приложений',\n" +
-            "    'open notifications': 'Центр уведомлений',\n" +
-            "    'dnd': 'Режим «Не беспокоить» (DND)',\n" +
-            "    'open wallpaper': 'Выбор обоев',\n" +
-            "    'open clipboard': 'Буфер обмена',\n" +
-            "    'toggle': 'Открыть / скрыть остров',\n" +
-            "    'open power': 'Меню питания',\n" +
-            "    'open media': 'Медиаплеер',\n" +
-            "    'open calendar': 'Календарь',\n" +
-            "    'open recorder': 'Панель записи экрана',\n" +
-            "    'record': 'Старт / стоп записи экрана',\n" +
-            "    'settingsApp': 'Системные настройки',\n" +
-            "    'toggleMic': 'Вкл / выкл микрофон',\n" +
+            "    'open launcher': 'App Launcher',\n" +
+            "    'open notifications': 'Notifications Center',\n" +
+            "    'dnd': 'Toggle Do Not Disturb (DND)',\n" +
+            "    'open wallpaper': 'Wallpaper Picker',\n" +
+            "    'open clipboard': 'Clipboard History',\n" +
+            "    'toggle': 'Toggle Island Dashboard',\n" +
+            "    'open power': 'Power Menu',\n" +
+            "    'open media': 'Media Player',\n" +
+            "    'open calendar': 'Calendar',\n" +
+            "    'open recorder': 'Screen Recorder Panel',\n" +
+            "    'record': 'Start / Stop Recording',\n" +
+            "    'settingsApp': 'System Settings',\n" +
+            "    'toggleMic': 'Toggle Microphone',\n" +
             "}\n" +
             "if os.path.exists(kp):\n" +
             "    for idx, line in enumerate(open(kp, encoding='utf-8').readlines(), 1):\n" +
             "        m_ipc = re.match(r'^\\s*hl\\.bind\\(\\s*\"([^\"]+)\"\\s*,\\s*hl\\.dsp\\.exec_cmd\\(\\s*island_ipc\\s*\\.\\.\\s*\"([^\"]+)\"\\s*\\)', line)\n" +
             "        if m_ipc:\n" +
             "            keys, cmd = m_ipc.group(1), m_ipc.group(2)\n" +
-            "            out.append({'category': 'Остров', 'label': ipc_labels.get(cmd, cmd), 'keys': keys, 'cmd': cmd, 'source': 'keybinds', 'lineNo': idx, 'isIpc': True, 'varKey': '', 'editable': True})\n" +
+            "            out.append({'category': 'Island', 'label': ipc_labels.get(cmd, cmd), 'keys': keys, 'cmd': cmd, 'source': 'keybinds', 'lineNo': idx, 'isIpc': True, 'varKey': '', 'editable': True})\n" +
             "            continue\n" +
             "        m_cmd = re.match(r'^\\s*hl\\.bind\\(\\s*\"([^\"]+)\"\\s*,\\s*hl\\.dsp\\.exec_cmd\\(\\s*\"([^\"]+)\"\\s*\\)', line)\n" +
             "        if m_cmd:\n" +
             "            keys, cmd = m_cmd.group(1), m_cmd.group(2)\n" +
-            "            out.append({'category': 'Пользовательские', 'label': cmd, 'keys': keys, 'cmd': cmd, 'source': 'keybinds', 'lineNo': idx, 'isIpc': False, 'varKey': '', 'editable': True})\n" +
+            "            out.append({'category': 'Custom', 'label': cmd, 'keys': keys, 'cmd': cmd, 'source': 'keybinds', 'lineNo': idx, 'isIpc': False, 'varKey': '', 'editable': True})\n" +
             "if os.path.exists(vp):\n" +
             "    vtxt = open(vp, encoding='utf-8').read()\n" +
             "    for k, (cat, lbl) in var_labels.items():\n" +
@@ -752,9 +748,10 @@ Singleton {
     }
 
     function _parseOptVal(obj) {
+        if (obj.bool !== undefined) return !!obj.bool;
         if (obj.int !== undefined) return obj.int;
         if (obj.float !== undefined) return obj.float;
-        if (obj.str !== undefined) return obj.str;
+        if (obj.str !== undefined) return obj.str === "[[EMPTY]]" ? "" : obj.str;
         if (obj.css !== undefined) {
             const first = String(obj.css).trim().split(/\s+/)[0];
             const n = parseInt(first, 10);

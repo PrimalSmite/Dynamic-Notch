@@ -13,11 +13,8 @@ Item {
     readonly property var items: LiveActivity.secondaryItems
     property string _pinnedKind: ""
 
-    readonly property bool shown: IslandPrefs.liveWingsEnabled
-                               && IslandPrefs.liveActivityStyle === "duo"
-                               && items.length > 0
-                               && compactMode
-                               && !notchHidden
+    // Duo Bubble is not working yet (WIP)
+    readonly property bool shown: false
 
     readonly property string activeKind: {
         if (items.length === 0) return "";

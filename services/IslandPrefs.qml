@@ -29,6 +29,7 @@ Singleton {
     property string liveActivityStyle: "inline" // "inline" | "duo"
     property bool liveMediaEnabled: true
     property bool liveMediaShowTitle: false
+    property bool liveRecorder: true
     property bool liveClipboardPulse: true
     property bool liveClipboardPreview: false
     property bool liveMicPrivacy: true
@@ -48,7 +49,7 @@ Singleton {
     readonly property var _toggleableBoolKeys: [
         "showSeconds", "showVolumeOsd", "showLayoutOsd", "autoCollapse",
         "hideInGames", "showOsdInGames", "liveWingsEnabled", "liveMediaEnabled",
-        "liveMediaShowTitle", "liveClipboardPulse", "liveClipboardPreview", "liveMicPrivacy",
+        "liveMediaShowTitle", "liveRecorder", "liveClipboardPulse", "liveClipboardPreview", "liveMicPrivacy",
         "liveThermalAlert", "liveSystemModes", "liveAudioMuted", "liveCapsLock",
         "liveTrackOsd", "liveModeOsd", "liveGamepadOsd", "liveAmbientGlow"
     ]
@@ -92,9 +93,10 @@ Singleton {
                 if (data.accentColor !== undefined && typeof data.accentColor === "string" && /^#[0-9A-Fa-f]{6}$/.test(data.accentColor))
                     root.accentColor = data.accentColor;
                 if (data.liveWingsEnabled !== undefined) root.liveWingsEnabled = !!data.liveWingsEnabled;
-                if (data.liveActivityStyle === "duo" || data.liveActivityStyle === "inline") root.liveActivityStyle = data.liveActivityStyle;
+                if (data.liveActivityStyle === "duo" || data.liveActivityStyle === "inline") root.liveActivityStyle = "inline";
                 if (data.liveMediaEnabled !== undefined) root.liveMediaEnabled = !!data.liveMediaEnabled;
                 if (data.liveMediaShowTitle !== undefined) root.liveMediaShowTitle = !!data.liveMediaShowTitle;
+                if (data.liveRecorder !== undefined) root.liveRecorder = !!data.liveRecorder;
                 if (data.liveClipboardPulse !== undefined) root.liveClipboardPulse = !!data.liveClipboardPulse;
                 if (data.liveClipboardPreview !== undefined) root.liveClipboardPreview = !!data.liveClipboardPreview;
                 if (data.liveMicPrivacy !== undefined) root.liveMicPrivacy = !!data.liveMicPrivacy;
@@ -132,6 +134,7 @@ Singleton {
             liveActivityStyle: root.liveActivityStyle,
             liveMediaEnabled: root.liveMediaEnabled,
             liveMediaShowTitle: root.liveMediaShowTitle,
+            liveRecorder: root.liveRecorder,
             liveClipboardPulse: root.liveClipboardPulse,
             liveClipboardPreview: root.liveClipboardPreview,
             liveMicPrivacy: root.liveMicPrivacy,
@@ -165,8 +168,8 @@ Singleton {
     }
 
     function setLiveActivityStyle(style) {
-        if (style !== "inline" && style !== "duo") return;
-        root.liveActivityStyle = style;
+        // Duo Bubble mode is not working yet; keep inline mode active
+        root.liveActivityStyle = "inline";
         save();
     }
 
@@ -252,6 +255,7 @@ Singleton {
         root.liveActivityStyle = "inline";
         root.liveMediaEnabled = true;
         root.liveMediaShowTitle = false;
+        root.liveRecorder = true;
         root.liveClipboardPulse = true;
         root.liveClipboardPreview = false;
         root.liveMicPrivacy = true;

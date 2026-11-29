@@ -15,7 +15,8 @@ Item {
     property real compactAlpha: 1
     property bool notchHovered: false
 
-    readonly property bool isDuo: IslandPrefs.liveActivityStyle === "duo"
+    // Duo Bubble is not working yet
+    readonly property bool isDuo: false
     readonly property var allItems: LiveActivity.activeItems
     readonly property var secItems: LiveActivity.secondaryItems
 
@@ -138,8 +139,8 @@ Item {
         Item {
             id: contentBox
             anchors.verticalCenter: parent.verticalCenter
-            implicitWidth: slotContent.implicitWidth
-            implicitHeight: Theme.px(24)
+            implicitWidth: slotContent.implicitWidth + Theme.px(10)
+            implicitHeight: Math.max(slotContent.implicitHeight + Theme.px(6), Theme.px(24))
             width: implicitWidth
             height: implicitHeight
 
@@ -152,9 +153,7 @@ Item {
                                               : Theme.text
 
             Rectangle {
-                anchors.centerIn: parent
-                width: parent.width + Theme.px(10)
-                height: Theme.px(26)
+                anchors.fill: parent
                 radius: height / 2
                 color: contentBox._hoverTint
                 opacity: wingMa.containsMouse ? 0.16 : 0
@@ -174,7 +173,6 @@ Item {
             MouseArea {
                 id: wingMa
                 anchors.fill: parent
-                anchors.margins: Theme.px(-4)
                 hoverEnabled: true
                 acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
                 cursorShape: Qt.PointingHandCursor

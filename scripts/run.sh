@@ -6,6 +6,6 @@
 DIR="$(cd "$(dirname "$0")/.." && pwd)"
 
 export MALLOC_ARENA_MAX="${MALLOC_ARENA_MAX:-2}"
-export GLIBC_TUNABLES="${GLIBC_TUNABLES:-glibc.malloc.hugetlb=0}"
+export GLIBC_TUNABLES="${GLIBC_TUNABLES:-glibc.malloc.hugetlb=0:glibc.malloc.trim_threshold=65536:glibc.malloc.top_pad=65536}"
 
 exec qs -p "$DIR" "$@"

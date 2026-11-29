@@ -53,6 +53,7 @@ ShellRoot {
                 anchors.fill: parent
                 fillMode: Image.PreserveAspectCrop
                 asynchronous: true
+                cache: false
                 sourceSize: modelData ? Qt.size(modelData.width, modelData.height) : undefined
             }
 
@@ -61,6 +62,7 @@ ShellRoot {
                 anchors.fill: parent
                 fillMode: Image.PreserveAspectCrop
                 asynchronous: true
+                cache: false
                 sourceSize: modelData ? Qt.size(modelData.width, modelData.height) : undefined
                 opacity: 0
                 scale: 1.03

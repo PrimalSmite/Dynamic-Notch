@@ -9,7 +9,7 @@ Item {
     property var host: null
     property bool wantsKeyboard: true
 
-    implicitWidth: Theme.px(390)
+    implicitWidth: Theme.px(350)
     implicitHeight: col.implicitHeight
 
     Keys.onPressed: event => {
