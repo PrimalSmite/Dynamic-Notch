@@ -41,6 +41,7 @@ Singleton {
     property bool liveModeOsd: true
     property bool liveGamepadOsd: true
     property bool liveAmbientGlow: true
+    property bool ambientGlowFull: true
     property int recCountdown: 3   // 0 | 3 | 5 | 10 seconds before recording starts
 
     property bool _dirty: false
@@ -51,7 +52,7 @@ Singleton {
         "hideInGames", "showOsdInGames", "liveWingsEnabled", "liveMediaEnabled",
         "liveMediaShowTitle", "liveRecorder", "liveClipboardPulse", "liveClipboardPreview", "liveMicPrivacy",
         "liveThermalAlert", "liveSystemModes", "liveAudioMuted", "liveCapsLock",
-        "liveTrackOsd", "liveModeOsd", "liveGamepadOsd", "liveAmbientGlow"
+        "liveTrackOsd", "liveModeOsd", "liveGamepadOsd", "liveAmbientGlow", "ambientGlowFull"
     ]
 
     Process {
@@ -108,6 +109,7 @@ Singleton {
                 if (data.liveModeOsd !== undefined) root.liveModeOsd = !!data.liveModeOsd;
                 if (data.liveGamepadOsd !== undefined) root.liveGamepadOsd = !!data.liveGamepadOsd;
                 if (data.liveAmbientGlow !== undefined) root.liveAmbientGlow = !!data.liveAmbientGlow;
+                if (data.ambientGlowFull !== undefined) root.ambientGlowFull = !!data.ambientGlowFull;
                 if (typeof data.recCountdown === "number" && [0, 3, 5, 10].indexOf(data.recCountdown) !== -1)
                     root.recCountdown = data.recCountdown;
             } catch (e) {
@@ -146,6 +148,7 @@ Singleton {
             liveModeOsd: root.liveModeOsd,
             liveGamepadOsd: root.liveGamepadOsd,
             liveAmbientGlow: root.liveAmbientGlow,
+            ambientGlowFull: root.ambientGlowFull,
             recCountdown: root.recCountdown
         };
         const json = JSON.stringify(data, null, 2);
@@ -267,6 +270,7 @@ Singleton {
         root.liveModeOsd = true;
         root.liveGamepadOsd = true;
         root.liveAmbientGlow = true;
+        root.ambientGlowFull = true;
         root.recCountdown = 3;
         save();
     }

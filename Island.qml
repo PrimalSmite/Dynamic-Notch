@@ -774,6 +774,7 @@ PanelWindow {
             glowOpacity: notch.ambientGlowColor === "transparent" ? 0
                        : notch._glowBreathing ? notch._pulseAlpha
                        : (win.mode === "osd" ? 0.42 : 0.22)
+            glowFull: IslandPrefs.ambientGlowFull
         }
 
         HoverHandler {

@@ -924,11 +924,60 @@ Item {
                         }
                     }
 
-                    Grid {
+                    // Rim glow mode (Off / Partial / Full)
+                    Row {
                         width: parent.width
-                        columns: 2
-                        columnSpacing: Theme.px(6)
-                        rowSpacing: Theme.px(6)
+                        spacing: Theme.px(6)
+
+                        Repeater {
+                            model: [
+                                { mode: "off",     name: "Rim Glow: Off" },
+                                { mode: "partial", name: "Rim Glow: Partial" },
+                                { mode: "full",    name: "Rim Glow: Full" }
+                            ]
+
+                            Rectangle {
+                                id: glowModeOpt
+                                required property var modelData
+                                width: Math.floor((parent.width - Theme.px(12)) / 3)
+                                height: Theme.px(26)
+                                radius: Theme.px(7)
+                                readonly property string currentMode: !IslandPrefs.liveAmbientGlow ? "off" : (IslandPrefs.ambientGlowFull ? "full" : "partial")
+                                readonly property bool active: currentMode === modelData.mode
+                                color: active ? Theme.controlFill : (glowModeMa.containsMouse ? Theme.cardHover : Qt.rgba(1, 1, 1, 0.05))
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: glowModeOpt.modelData.name
+                                    color: glowModeOpt.active ? "#000000" : Theme.text2
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: Theme.px(10)
+                                    font.weight: glowModeOpt.active ? Font.Bold : Font.Normal
+                                }
+
+                                MouseArea {
+                                    id: glowModeMa
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        const m = glowModeOpt.modelData.mode;
+                                        if (m === "off") {
+                                            if (IslandPrefs.liveAmbientGlow) IslandPrefs.togglePref("liveAmbientGlow");
+                                        } else {
+                                            if (!IslandPrefs.liveAmbientGlow) IslandPrefs.togglePref("liveAmbientGlow");
+                                            const wantFull = (m === "full");
+                                            if (IslandPrefs.ambientGlowFull !== wantFull) IslandPrefs.togglePref("ambientGlowFull");
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Flow {
+                        width: parent.width
+                        spacing: Theme.px(6)
                         opacity: IslandPrefs.liveWingsEnabled ? 1.0 : 0.45
                         enabled: IslandPrefs.liveWingsEnabled
 
@@ -946,14 +995,13 @@ Item {
                                 { key: "liveCapsLock",       name: "Caps Lock OSD",    icon: "keyboard_capslock" },
                                 { key: "liveTrackOsd",       name: "Track Change OSD", icon: "queue_music" },
                                 { key: "liveModeOsd",        name: "System Mode OSD",  icon: "tune" },
-                                { key: "liveGamepadOsd",     name: "Gamepad OSD",      icon: "sports_esports" },
-                                { key: "liveAmbientGlow",    name: "Ambient Rim Glow", icon: "flare" }
+                                { key: "liveGamepadOsd",     name: "Gamepad OSD",      icon: "sports_esports" }
                             ]
 
                             Rectangle {
                                 id: wingOpt
                                 required property var modelData
-                                width: (parent.width - Theme.px(6)) / 2
+                                width: Math.floor((parent.width - Theme.px(6)) / 2)
                                 height: Theme.px(26)
                                 radius: Theme.px(7)
                                 readonly property bool active: !!IslandPrefs[modelData.key]

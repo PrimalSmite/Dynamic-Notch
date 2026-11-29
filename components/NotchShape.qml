@@ -14,6 +14,7 @@ Item {
     property color color: "black"
     property color glowColor: "transparent"
     property real glowOpacity: 0
+    property bool glowFull: true
 
     readonly property real r: Math.max(0, Math.min(radius, bodyH / 2, bodyW / 2))
     readonly property real f: fillet
@@ -74,6 +75,28 @@ Item {
         }
     }
 
+    // Left concave ear rim glow
+    Shape {
+        x: 0
+        y: 0
+        width: s.f + 2
+        height: s.f + 1
+        preferredRendererType: Shape.CurveRenderer
+        opacity: s.glowOpacity
+        visible: s.glowFull && opacity > 0.005
+        Behavior on opacity { NumberAnimation { duration: 240; easing.type: Easing.OutCubic } }
+
+        ShapePath {
+            fillColor: "transparent"
+            strokeColor: s.glowColor
+            strokeWidth: 1.25
+            capStyle: ShapePath.FlatCap
+            Behavior on strokeColor { ColorAnimation { duration: 240 } }
+            startX: 0.625; startY: 0
+            PathArc { x: s.f + 0.625; y: s.f; radiusX: s.f; radiusY: s.f; direction: PathArc.Clockwise }
+        }
+    }
+
     // Static right concave ear
     Shape {
         x: s.f + s.bodyW - 1
@@ -90,6 +113,28 @@ Item {
             PathArc { x: 1; y: s.f; radiusX: s.f; radiusY: s.f; direction: PathArc.Counterclockwise }
             PathLine { x: 0; y: s.f }
             PathLine { x: 0; y: 0 }
+        }
+    }
+
+    // Right concave ear rim glow
+    Shape {
+        x: s.f + s.bodyW - 1
+        y: 0
+        width: s.f + 2
+        height: s.f + 1
+        preferredRendererType: Shape.CurveRenderer
+        opacity: s.glowOpacity
+        visible: s.glowFull && opacity > 0.005
+        Behavior on opacity { NumberAnimation { duration: 240; easing.type: Easing.OutCubic } }
+
+        ShapePath {
+            fillColor: "transparent"
+            strokeColor: s.glowColor
+            strokeWidth: 1.25
+            capStyle: ShapePath.FlatCap
+            Behavior on strokeColor { ColorAnimation { duration: 240 } }
+            startX: s.f + 0.375; startY: 0
+            PathArc { x: 0.375; y: s.f; radiusX: s.f; radiusY: s.f; direction: PathArc.Counterclockwise }
         }
     }
 }
