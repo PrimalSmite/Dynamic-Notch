@@ -67,6 +67,10 @@ Dynamic Notch and comprehensive Control Center for Wayland (**Hyprland**), built
 | :---: | :---: |
 | <img src="assets/screenshots/27-instant-osd-media.png" width="400" alt="Track Change Instant Live Activity" /><br><sub>**Track Change ILA**: Album art, track title, artist and 4-band `cava` wave on track change</sub> | <img src="assets/screenshots/28-instant-osd-timer.png" width="400" alt="Timer Finished Instant Live Activity" /><br><sub>**Timer Finished ILA**: Interactive `Time's Up!` banner with `+1m` and `Repeat` quick actions</sub> |
 
+| Gamepad Connected OSD | Gamepad Disconnected OSD |
+| :---: | :---: |
+| <img src="assets/screenshots/29-instant-osd-gamepad-connected.png" width="400" alt="Gamepad Connected OSD" /><br><sub>**Gamepad Connected**: Instant notch feedback when a controller connects</sub> | <img src="assets/screenshots/30-instant-osd-gamepad-disconnected.png" width="400" alt="Gamepad Disconnected OSD" /><br><sub>**Gamepad Disconnected**: Instant notch feedback when a controller disconnects</sub> |
+
 ### Interactive Panels
 
 | Launcher & App Search | Integrated Scientific Calculator |
