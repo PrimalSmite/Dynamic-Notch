@@ -234,9 +234,9 @@ Singleton {
                 if (cfg.sdrsaturation !== undefined) fields.push("sdrsaturation = " + Number(cfg.sdrsaturation).toFixed(2));
                 if (cfg.sdr_min_luminance !== undefined) fields.push("sdr_min_luminance = " + Number(cfg.sdr_min_luminance).toFixed(3));
                 if (cfg.sdr_max_luminance !== undefined) fields.push("sdr_max_luminance = " + Math.round(cfg.sdr_max_luminance));
-                if (cfg.min_luminance !== undefined) fields.push("min_luminance = " + Number(cfg.min_luminance).toFixed(3));
-                if (cfg.max_luminance !== undefined) fields.push("max_luminance = " + Math.round(cfg.max_luminance));
-                if (cfg.max_avg_luminance !== undefined) fields.push("max_avg_luminance = " + Math.round(cfg.max_avg_luminance));
+                if (cfg.min_luminance !== undefined && Number(cfg.min_luminance) >= 0) fields.push("min_luminance = " + Number(cfg.min_luminance).toFixed(3));
+                if (cfg.max_luminance !== undefined && Math.round(cfg.max_luminance) >= 0) fields.push("max_luminance = " + Math.round(cfg.max_luminance));
+                if (cfg.max_avg_luminance !== undefined && Math.round(cfg.max_avg_luminance) >= 0) fields.push("max_avg_luminance = " + Math.round(cfg.max_avg_luminance));
             }
             Quickshell.execDetached(["hyprctl", "-r", "eval", "hl.monitor({ " + fields.join(", ") + " })"]);
             _pendingGuiMon[cfg.name] = cfg;
@@ -543,7 +543,7 @@ Singleton {
     function syncMonitorGuiLua(cfg) {
         if (!cfg || !cfg.name) return;
         const py =
-            "import re, sys, os, json\n" +
+            "import re, sys, os, json, subprocess, time\n" +
             "p = os.path.expanduser(sys.argv[1])\n" +
             "cfg = json.loads(sys.argv[2])\n" +
             "if not os.path.exists(p): sys.exit(0)\n" +
@@ -562,16 +562,31 @@ Singleton {
             "    if cfg.get('sdrsaturation') is not None: block += f'    sdrsaturation = {float(cfg[\"sdrsaturation\"]):.2f},\\n'\n" +
             "    if cfg.get('sdr_min_luminance') is not None: block += f'    sdr_min_luminance = {float(cfg[\"sdr_min_luminance\"]):.3g},\\n'\n" +
             "    if cfg.get('sdr_max_luminance') is not None: block += f'    sdr_max_luminance = {int(round(cfg[\"sdr_max_luminance\"]))},\\n'\n" +
-            "    if cfg.get('min_luminance') is not None: block += f'    min_luminance = {float(cfg[\"min_luminance\"]):.3g},\\n'\n" +
-            "    if cfg.get('max_luminance') is not None: block += f'    max_luminance = {int(round(cfg[\"max_luminance\"]))},\\n'\n" +
-            "    if cfg.get('max_avg_luminance') is not None: block += f'    max_avg_luminance = {int(round(cfg[\"max_avg_luminance\"]))},\\n'\n" +
+            "    if cfg.get('min_luminance') is not None and float(cfg['min_luminance']) >= 0: block += f'    min_luminance = {float(cfg[\"min_luminance\"]):.3g},\\n'\n" +
+            "    if cfg.get('max_luminance') is not None and int(round(cfg['max_luminance'])) >= 0: block += f'    max_luminance = {int(round(cfg[\"max_luminance\"]))},\\n'\n" +
+            "    if cfg.get('max_avg_luminance') is not None and int(round(cfg['max_avg_luminance'])) >= 0: block += f'    max_avg_luminance = {int(round(cfg[\"max_avg_luminance\"]))},\\n'\n" +
             "block += '})'\n" +
             "pat = re.compile(r'hl\\.monitor\\(\\{[^}]*output\\s*=\\s*\"' + re.escape(cfg['name']) + r'\"[^}]*\\}\\)', re.S)\n" +
             "if pat.search(txt):\n" +
             "    new_txt = pat.sub(block, txt, count=1)\n" +
-            "    tmp = f'{p}.tmp.{os.getpid()}'\n" +
-            "    with open(tmp, 'w', encoding='utf-8') as f: f.write(new_txt)\n" +
-            "    os.replace(tmp, p)\n";
+            "    if new_txt == txt: sys.exit(0)\n" +
+            "    was_disabled = False\n" +
+            "    try:\n" +
+            "        out = subprocess.check_output(['hyprctl', 'getoption', 'misc:disable_autoreload', '-j'], stderr=subprocess.DEVNULL)\n" +
+            "        opt = json.loads(out)\n" +
+            "        was_disabled = bool(opt.get('bool', opt.get('int', 0)))\n" +
+            "    except Exception: pass\n" +
+            "    if not was_disabled:\n" +
+            "        subprocess.run(['hyprctl', 'keyword', 'misc:disable_autoreload', 'true'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n" +
+            "    try:\n" +
+            "        tmp = f'{p}.tmp.{os.getpid()}'\n" +
+            "        with open(tmp, 'w', encoding='utf-8') as f: f.write(new_txt)\n" +
+            "        os.replace(tmp, p)\n" +
+            "        if not was_disabled:\n" +
+            "            time.sleep(0.25)\n" +
+            "    finally:\n" +
+            "        if not was_disabled:\n" +
+            "            subprocess.run(['hyprctl', 'keyword', 'misc:disable_autoreload', 'false'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n";
         Quickshell.execDetached(["python3", "-c", py, guiLuaPath, JSON.stringify(cfg)]);
     }
 

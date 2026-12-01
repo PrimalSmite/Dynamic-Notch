@@ -16,3 +16,6 @@ out.png
 
 # Custom project, rebuilding the whole repo into c++
 native/
+
+# stuff
+docs/FEATURES-PROPOSAL.md

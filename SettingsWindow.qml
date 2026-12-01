@@ -66,6 +66,7 @@ FloatingWindow {
  property real hdrSdrSaturation: 1.0
  property real hdrSdrMinLum: 0.0
  property int hdrSdrMaxLum: 400
+ property bool hdrOverrideEdidLum: false
  property real hdrMinLum: 0.0
  property int hdrMaxLum: 400
  property int hdrMaxAvgLum: 400
@@ -100,6 +101,9 @@ FloatingWindow {
  : (ov.sdr_min_luminance !== undefined ? ov.sdr_min_luminance : (luaCfg.sdr_min_luminance !== undefined ? luaCfg.sdr_min_luminance : 0.0));
  hdrSdrMaxLum = m.sdrMaxLuminance !== undefined ? Math.round(Number(m.sdrMaxLuminance))
  : (ov.sdr_max_luminance !== undefined ? ov.sdr_max_luminance : (luaCfg.sdr_max_luminance !== undefined ? luaCfg.sdr_max_luminance : 400));
+ const hasCustomEdidLum = (ov.min_luminance !== undefined || ov.max_luminance !== undefined || ov.max_avg_luminance !== undefined
+ || luaCfg.min_luminance !== undefined || luaCfg.max_luminance !== undefined || luaCfg.max_avg_luminance !== undefined);
+ hdrOverrideEdidLum = hasCustomEdidLum;
  hdrMinLum = ov.min_luminance !== undefined ? Number(ov.min_luminance)
  : (luaCfg.min_luminance !== undefined ? Number(luaCfg.min_luminance) : 0.0);
  hdrMaxLum = ov.max_luminance !== undefined ? Math.round(Number(ov.max_luminance))
@@ -129,9 +133,11 @@ FloatingWindow {
  base.sdrsaturation = hdrSdrSaturation;
  base.sdr_min_luminance = hdrSdrMinLum;
  base.sdr_max_luminance = hdrSdrMaxLum;
+ if (hdrOverrideEdidLum) {
  base.min_luminance = hdrMinLum;
  base.max_luminance = hdrMaxLum;
  base.max_avg_luminance = hdrMaxAvgLum;
+ }
  }
  }
  if (patch) {
@@ -156,7 +162,7 @@ FloatingWindow {
  }
 
  onSelectedMonitorIdxChanged: syncMonitorDraft(selectedMonitorIdx)
- onSelectedMonChanged: syncMonitorDraft(selectedMonitorIdx)
+ onSelectedMonChanged: if (!monApplyTimer.running) syncMonitorDraft(selectedMonitorIdx)
 
  readonly property bool canGoBack: navIndex > 0
  readonly property bool canGoForward: navIndex < navHistory.length - 1
@@ -1584,6 +1590,20 @@ FloatingWindow {
  onValueMoved: v => { win.hdrSdrMaxLum = Math.round(v); win.commitMonitor({}, false); }
  }
  RowDivider {}
+ ToggleRow {
+ label: "Override EDID HDR Luminance"
+ sublabel: "Off = use monitor EDID metadata (recommended). Changing forces display modeset."
+ checked: win.hdrOverrideEdidLum
+ onToggled: {
+ win.hdrOverrideEdidLum = !win.hdrOverrideEdidLum;
+ win.commitMonitor({}, true);
+ }
+ }
+ Column {
+ visible: win.hdrOverrideEdidLum
+ width: parent.width
+ spacing: 0
+ RowDivider {}
  SliderRow {
  label: "HDR Min Luminance (min_luminance)"
  valueText: win.hdrMinLum.toFixed(2) + " nit"
@@ -1606,6 +1626,7 @@ FloatingWindow {
  minVal: 100; maxVal: 1000; stepSize: 25; tickCount: 10
  currentVal: win.hdrMaxAvgLum
  onValueMoved: v => { win.hdrMaxAvgLum = Math.round(v); win.commitMonitor({}, false); }
+ }
  }
  }
  }
