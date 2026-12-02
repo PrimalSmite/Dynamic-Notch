@@ -231,7 +231,7 @@ Item {
                     text: Recorder.fps + " fps · "
                         + (Recorder.showCursor ? "High quality" : "Cursor hidden")
                         + " · "
-                        + (Recorder.target === "screen" ? "Fullscreen" : "Record area")
+                        + (Recorder.target === "screen" ? "Fullscreen" : "Region")
                         + (IslandPrefs.recCountdown > 0 ? (" · " + IslandPrefs.recCountdown + "s delay") : "")
                     color: Theme.text2
                     font.family: Theme.fontFamily
@@ -254,7 +254,7 @@ Item {
             }
         }
 
-        // ── 3. Target Selection Row: [ Fullscreen ]  [ Record area ] ──
+        // ── 3. Target Selection Row: [ Fullscreen ]  [ Region ] ──
         Row {
             width: parent.width
             spacing: Theme.px(10)
@@ -263,7 +263,7 @@ Item {
             Repeater {
                 model: [
                     { key: "screen", label: "Fullscreen", icon: "desktop_windows" },
-                    { key: "region", label: "Record area", icon: "crop" }
+                    { key: "region", label: "Region", icon: "crop" }
                 ]
 
                 Rectangle {
@@ -595,7 +595,7 @@ Item {
 
                     Text {
                         anchors.verticalCenter: parent.verticalCenter
-                        text: "Desktop"
+                        text: "Desktop Audio"
                         color: Recorder.audioDesktop ? Theme.text : Theme.text3
                         font.family: Theme.fontFamily
                         font.pixelSize: Theme.px(12)
@@ -680,7 +680,7 @@ Item {
             }
         }
 
-        // ── 6. Output Folder Bar: [ 📁 ~/Videos/Recordings          (OPEN) ] ──
+        // ── 6. Output Folder Bar: [ 📁 Recordings folder          (OPEN FOLDER) ] ──
         Rectangle {
             width: parent.width
             height: Theme.px(38)
@@ -733,7 +733,7 @@ Item {
                 Text {
                     id: openBtnText
                     anchors.centerIn: parent
-                    text: "OPEN"
+                    text: "OPEN FOLDER"
                     color: root.warmAccent
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.px(10)
@@ -757,7 +757,7 @@ Item {
             spacing: Theme.px(8)
 
             Text {
-                text: "RECENT · " + Recorder.recentFiles.length
+                text: "RECENT RECORDINGS · " + Recorder.recentFiles.length
                 color: Theme.text3
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.px(10)

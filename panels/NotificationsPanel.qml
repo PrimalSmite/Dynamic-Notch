@@ -74,7 +74,7 @@ Item {
                         }
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
-                            text: Notifs.dnd ? "Do Not Disturb [D]" : "Sound On [D]"
+                            text: Notifs.dnd ? "Do Not Disturb: On [D]" : "Do Not Disturb: Off [D]"
                             color: Theme.text
                             font.family: Theme.fontFamily
                             font.pixelSize: Theme.px(11)
@@ -141,7 +141,7 @@ Item {
                 }
                 Text {
                     anchors.horizontalCenter: parent.horizontalCenter
-                    text: "No new notifications"
+                    text: "No notifications"
                     color: Theme.text2
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.px(13)

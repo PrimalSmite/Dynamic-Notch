@@ -1,16 +1,17 @@
 # AGENTS.md — Dynamic Notch (Quickshell) Handoff Guide
 
-This file provides complete context for AI coding agents and developers to start working on **Dynamic Notch** immediately.
+This file gives AI coding agents and developers the context needed to work on **Dynamic Notch** without breaking its architecture.
 
 ---
 
 ## 1. Project Overview
 
-**Dynamic Notch** is a Dynamic Island / Control Center shell for **Wayland (Hyprland)** built with QML/QtQuick on **[Quickshell](https://outfoxxed.me/quickshell/)**.
+**Dynamic Notch** is a Dynamic Island / Control Center shell for **Wayland (Hyprland)**, built with QML/Qt Quick on **[Quickshell](https://outfoxxed.me/quickshell/)**.
 
-- **Target setup**: Stationary desktop PC running Hyprland (no laptop features such as battery, Wi-Fi, or Bluetooth widgets).
-- **Language / Stack**: QML + JavaScript (`Quickshell`, `Quickshell.Wayland`, `Quickshell.Hyprland`, `Quickshell.Io`, `Quickshell.Services.*`) + lightweight POSIX shell scripts (`scripts/`).
-- **Experimental subproject (`native/`)**: A standalone C++20 / Wayland Layer-Shell / OpenGL ES 3.0 prototype (`native/CMakeLists.txt`, `native/src/`) backed by `MockServices`. It is **not** the active desktop shell; do not confuse it with the Quickshell QML codebase unless explicitly asked to work on `native/`.
+- **Target setup:** a stationary desktop PC running Hyprland. Laptop features (battery, Wi-Fi, Bluetooth widgets) are intentionally out of scope.
+- **Stack:** QML + JavaScript (`Quickshell`, `Quickshell.Wayland`, `Quickshell.Hyprland`, `Quickshell.Io`, `Quickshell.Services.*`) plus small POSIX shell scripts in `scripts/`.
+- **Experimental subproject (`native/`):** a standalone C++20 / Wayland Layer-Shell / OpenGL ES 3.0 prototype backed by `MockServices`. It is **not** the active shell. Do not work on it unless explicitly asked.
+- **Documentation language:** English. Keep UI strings, comments, and docs in English. Russian keyboard letters used as shortcut aliases (for example `"с"` for `C`) and Russian weather aliases are data, not UI copy — keep them.
 
 ---
 
@@ -18,78 +19,87 @@ This file provides complete context for AI coding agents and developers to start
 
 ```text
 .
-├── shell.qml                   # Entrypoint (ShellRoot): wallpaper Background windows + Island Overlay windows per screen
-├── Island.qml                  # Core window, state machine (compact/osd/dashboard/panel), focus grab, Live Wings, OSDs, panel Loader
-├── services/                   # 19 QML singletons (pragma Singleton, import qs.services)
-│   ├── Apps.qml                # DesktopEntries search, launch frequency scoring, pinned apps
+├── shell.qml                   # ShellRoot: wallpaper Background windows, Island per screen, lazy SettingsWindow
+├── Island.qml                  # Core window, state machine, focus grab, Live Wings, OSDs, dashboard, panel Loader
+├── SettingsWindow.qml          # Standalone Hyprland/system settings app (FloatingWindow)
+├── services/                   # 23 QML singletons (pragma Singleton, import qs.services)
+│   ├── Apps.qml                # DesktopEntries search, launch-frequency scoring, pinned apps
 │   ├── Audio.qml               # PipeWire default sink/source, volume/mute, mic privacy detection
-│   ├── Auth.qml                # Polkit agent + FIFO askpass integration (scripts/sudo-askpass.sh)
+│   ├── Auth.qml                # DEFERRED: polkit registration disabled; manual FIFO only (see KNOWN-ISSUES)
 │   ├── Calculator.qml          # Engineering math engine (trig, logs, factorials, history)
 │   ├── Clipboard.qml           # cliphist watcher/history + thumbnail cache trigger
-│   ├── IslandIpc.qml           # IpcHandler { target: "island" } for Hyprland keybinds & external scripts
-│   ├── IslandPrefs.qml         # Persistent user settings (~/.config/dynamic-notch/preferences.json)
-│   ├── Keyboard.qml            # Hyprland keyboard layout & Caps Lock sysfs polling
+│   ├── Clock.qml               # Shared clock tick (one timer for all consumers)
+│   ├── Gamepad.qml             # udev gamepad connect/disconnect tracking (zero idle CPU)
+│   ├── HyprConf.qml            # Hyprland options, monitors, keybinds, persistence/sync to Lua config
+│   ├── IslandIpc.qml           # IpcHandler { target: "island" } for keybinds and external scripts
+│   ├── IslandPrefs.qml         # Persistent preferences (XDG config)
+│   ├── Keyboard.qml            # Hyprland keyboard layout, submap, Caps Lock polling
 │   ├── LiveActivity.qml        # Priority queue for Live Wings + external IPC task slot
-│   ├── Media.qml               # MPRIS player tracking, title/art cleanup, lazy progress polling
+│   ├── Media.qml               # MPRIS tracking, title/art cleanup, lazy progress polling
 │   ├── Notifs.qml              # Notification daemon, DND, unread tracking, auto-read on focus
 │   ├── Recorder.qml            # gpu-screen-recorder wrapper, countdown, region/screen, recent files
-│   ├── Spectrum.qml            # Lazy 4-band cava audio spectrum (active only when visible & playing)
-│   ├── SysInfo.qml             # /proc/stat & /proc/[pid]/stat deltas, mem, disk, temp, net, topProcs
-│   ├── SysToggles.qml          # Night Light (hyprsunset), Keep Awake (systemd-inhibit), Game Mode, grim/slurp screenshots
-│   ├── Theme.qml               # Design tokens: Theme.px(N), fonts, spring constants, colors
+│   ├── Spectrum.qml            # Lazy 4-band cava spectrum (only while visible and playing)
+│   ├── SysInfo.qml             # /proc deltas, memory, disk, temperature, network, top processes
+│   ├── SysToggles.qml          # Night Light, Keep Awake, Game Mode, screenshots
+│   ├── Theme.qml               # Design tokens: px(), fonts, spring constants, colors
 │   ├── Timers.qml              # Countdown timer + stopwatch with laps
-│   ├── Wallpapers.qml          # Wallpaper directory scanner, active wallpaper state
-│   └── Weather.qml             # Open-Meteo forecast, city geocoding, IP geolocation, cache
-├── components/                 # 19 shared QML components (import qs.components)
+│   ├── UsbDrives.qml           # udev USB storage connect/disconnect tracking (zero idle CPU)
+│   ├── Wallpapers.qml          # XDG-aware wallpaper scanner, selection, awww/swww/hyprpaper apply
+│   └── Weather.qml             # Open-Meteo forecast, geocoding, IP geolocation, cache
+├── components/                 # 18 shared QML components (import qs.components)
 │   ├── AudioWave.qml           # 4-band Spectrum visualizer
-│   ├── Bar.qml                 # Progress bar / interactive slider (value, tint, interactive, moved(v))
-│   ├── Caret.qml               # Smooth animated text caret
-│   ├── DuoBubble.qml           # Detached circular secondary Live Activity bubble ("duo" mode)
-│   ├── Icon.qml                # Material Symbols Rounded icon wrapper
-│   ├── LiveSlotContent.qml     # Shared renderer for Live Activity slots (media, timer, recorder, mic, thermal, ipc, modes, muted)
+│   ├── Bar.qml                 # Progress bar / interactive slider
+│   ├── Caret.qml               # Animated text caret
+│   ├── DuoBubble.qml           # DEFERRED: detached secondary Live Activity bubble
+│   ├── Icon.qml                # Material Symbols Rounded wrapper
+│   ├── LiveSlotContent.qml     # Renderer for Live Activity slot kinds
 │   ├── LiveWing.qml            # Left/right notch wing container
 │   ├── MediaCard.qml           # Media player card
 │   ├── MorphView.qml           # Animated view switcher
 │   ├── NotchShape.qml          # Top-edge notch geometry with concave fillets
 │   ├── ProgressRing.qml        # Vector circular progress ring
-│   ├── RollingClock.qml        # Animated rolling digit clock
+│   ├── RollingClock.qml        # Rolling digit clock
 │   ├── Spring.qml              # iOS-style spring Behavior helper
 │   ├── StatTile.qml            # System metric tile
-│   ├── StripButton.qml         # Dashboard top-strip button
+│   ├── StripButton.qml         # Dashboard top-strip / dock button
 │   ├── TrackCard.qml           # Compact track info card
 │   ├── VolumeCard.qml          # Audio volume/sink card
 │   └── Workspaces.qml          # Hyprland workspace capsules
 ├── panels/                     # 15 lazy-loaded panels (panels/<Key>Panel.qml)
-│   ├── LauncherPanel.qml       # App launcher + integrated calculator ("launcher", dock)
-│   ├── NotificationsPanel.qml  # Notification center + DND ("notifications", dock)
-│   ├── MixerPanel.qml          # Audio mixer & sink/source switcher ("mixer", dock)
-│   ├── SysmonPanel.qml         # CPU/mem/net/process monitor ("sysmon", dock)
-│   ├── RecorderPanel.qml       # Screen recorder controls & viewfinder ("recorder", dock)
-│   ├── TimerPanel.qml          # Interactive ruler timer & stopwatch ("timer", dock)
-│   ├── WallpaperPanel.qml      # Wallpaper carousel & folder selector ("wallpaper", dock)
-│   ├── ClipboardPanel.qml      # cliphist text & image history ("clipboard", dock)
-│   ├── NotesPanel.qml          # Markdown scratchpad notes ("notes", dock)
-│   ├── SettingsPanel.qml       # 3-tab settings & control center ("settings", dock)
-│   ├── PowerPanel.qml          # Lock/Suspend/Logout/Reboot/Poweroff ("power", dock)
-│   ├── CalendarPanel.qml       # Month grid calendar ("calendar", contextual)
-│   ├── WeatherPanel.qml        # Hourly/7-day weather & city search ("weather", contextual)
-│   ├── MediaPanel.qml          # Full MPRIS controls ("media", contextual)
-│   └── AuthPanel.qml           # Polkit / sudo askpass prompt ("auth", contextual)
+│   ├── LauncherPanel.qml       # App launcher + integrated calculator (dock)
+│   ├── NotificationsPanel.qml  # Notification center + DND (dock)
+│   ├── MixerPanel.qml          # Audio mixer & sink/source switcher (dock)
+│   ├── SysmonPanel.qml         # CPU/mem/net/process monitor (dock)
+│   ├── RecorderPanel.qml       # Screen recorder controls & viewfinder (dock)
+│   ├── TimerPanel.qml          # Interactive ruler timer & stopwatch (dock)
+│   ├── WallpaperPanel.qml      # Wallpaper carousel & folder selector (dock)
+│   ├── ClipboardPanel.qml      # cliphist text & image history (dock)
+│   ├── NotesPanel.qml          # Markdown scratchpad (placeholder, dock)
+│   ├── SettingsPanel.qml       # 3-tab settings & control center (dock)
+│   ├── PowerPanel.qml          # Lock/Suspend/Logout/Reboot/Poweroff (dock)
+│   ├── CalendarPanel.qml       # Month grid calendar (contextual)
+│   ├── WeatherPanel.qml        # Hourly/7-day weather & city search (contextual)
+│   ├── MediaPanel.qml          # Full MPRIS controls (contextual)
+│   └── AuthPanel.qml           # DEFERRED: polkit/askpass prompt
 ├── scripts/
-│   ├── run.sh                  # Low-memory launcher (MALLOC_ARENA_MAX=2, GLIBC_TUNABLES=glibc.malloc.hugetlb=0)
-│   ├── cliphist-thumbs.sh      # Generates & prunes clipboard image thumbnails
-│   ├── magick-policy/policy.xml# Strict ImageMagick decode sandbox policy for untrusted clipboard bytes
-│   └── sudo-askpass.sh         # SUDO_ASKPASS FIFO bridge to IslandIpc.askpass
+│   ├── run.sh                  # Low-memory launcher
+│   ├── cliphist-thumbs.sh      # Clipboard image thumbnails + pruning
+│   ├── magick-policy/policy.xml# Strict ImageMagick decode policy
+│   └── sudo-askpass.sh         # DEFERRED: FIFO bridge for Auth.qml
 └── docs/
-    └── PANELS.md               # Architecture, panel contract, and service contracts
+    ├── PANELS.md               # Architecture, panel contract, service contracts
+    ├── KNOWN-ISSUES.md         # Deferred features and non-functional areas
+    └── FEATURES-PROPOSAL.md    # Internal design proposal (not a commitment)
 ```
 
 ---
 
-## 3. Core Architecture & Critical Conventions
+## 3. Core Architecture & Invariants
 
-### State Machine (`Island.qml`)
-`win.mode` is derived from state properties:
+### State machine (`Island.qml`)
+
+`win.mode` is derived, never assigned directly:
+
 - `"panel"` when `panel !== ""`
 - `"dashboard"` when `expanded === true`
 - `"osd"` when `osd !== ""`
@@ -97,57 +107,88 @@ This file provides complete context for AI coding agents and developers to start
 
 `win.notchHidden` hides the notch when `isGameActive && mode === "compact"` (fullscreen or game window detected via Hyprland `hasFullscreen` / window class / `"game"` tag, controlled by `IslandPrefs.hideInGames`).
 
-### Wayland / Hyprland Focus & Window Geometry Rules
-1. **Never bind `PanelWindow.implicitHeight` to animated notch height.** It must stay static (`modelData ? modelData.height : Theme.px(1080)`). Click-through is handled by `mask: Region`.
-2. **Focus Grab Debounce:** `HyprlandFocusGrab` is armed via `grabArmTimer` (180ms) when switching to `WlrKeyboardFocus.Exclusive` to avoid false-positive `onCleared` collapses during focus handover. When a system tray menu opens (`win.trayMenuOpen`), focus drops to `WlrKeyboardFocus.OnDemand`.
+### Wayland / Hyprland window rules
 
-### Panel Contract (`panels/<Key>Panel.qml`)
-- Must expose `property var host: null` and `property bool wantsKeyboard: false`.
-- Must define `implicitHeight` (keep `<= Theme.px(460)`). Width is controlled by `Island.qml`.
-- Loaded lazily via `Loader` (`win.loadedPanel`). Perform heavy work on load/demand and store persistent state in `services/*.qml`.
-- `Esc` is handled by `Island.qml` (collapses). `Backspace` / right-click returns to dashboard (`host.backToDashboard()`). To intercept `Esc` inside a panel (e.g. closing an inner modal), set `event.accepted = true`.
+1. **Never bind `PanelWindow.implicitHeight` to the animated notch height.** It stays static (`modelData ? modelData.height : Theme.px(1080)`, capped at `Theme.px(660)`). Click-through is controlled by `mask: Region`.
+2. **Focus grab debounce:** `HyprlandFocusGrab` is armed via `grabArmTimer` (180 ms) when switching to `WlrKeyboardFocus.Exclusive`, to avoid false `onCleared` collapses during focus handover. When a tray menu opens (`win.trayMenuOpen`), focus drops to `WlrKeyboardFocus.OnDemand`.
+3. **Keyboard focus is only available in `dashboard` and `panel` modes.** OSDs use `WlrKeyboardFocus.None`; a text-input feature must be a panel, not an OSD.
+4. A full-screen backdrop exists only while dashboard/panel is open (lazy `Loader`), with its own `PanelWindow` at `WlrLayer.Top`.
 
-### Styling & Zero-Idle-CPU Rules
-- **Scaling:** Always use `Theme.px(N)` (no raw pixel literals).
-- **Fonts & Icons:** `Theme.fontFamily`, `Theme.monoFamily`, `Icon { name: "<material_symbol>" }`.
-- **Physics:** Use `Spring {}` for motion and `Theme.card` / `Theme.cardHover` for surfaces.
-- **Zero-Idle-CPU:** Heavy/continuous work (like `Spectrum.qml` spawning `cava`, or `Media.qml` position polling) uses an `activeConsumers` reference count so it consumes 0% CPU when no visible component needs it. Preserve this pattern.
+### Panel contract (`panels/<Key>Panel.qml`)
 
-### Persistence Paths
-- Config: `~/.config/dynamic-notch/preferences.json` (`IslandPrefs`), `pins.json` (`Apps`).
-- State: `~/.local/state/dynamic-notch/launcher-usage.json` (`Apps`), `notes/` (`NotesPanel`).
-- Cache: `~/.cache/dynamic-notch/weather/` (`Weather`), `cliphist-thumbs/` (`Clipboard`).
+```qml
+Item {
+    property var host: null             // Island: closePanel(), backToDashboard(), collapse(), openPanel("key")
+    property bool wantsKeyboard: false  // true -> forceActiveFocus() after loading
+    property bool wantsTextInput: false // true -> Island should not steal printable keys
+    implicitHeight: ...                 // REQUIRED. Width is set by the host. Keep height <= Theme.px(460).
+}
+```
+
+- Panels load lazily via `Loader` (`win.loadedPanel`). Do heavy work on load or on demand; keep persistent state in services.
+- `Esc` collapses the notch (handled by `Island.qml`). `Backspace` / right-click returns to the dashboard. If a panel needs `Esc` itself, set `event.accepted = true`.
+- Never animate the panel window itself; animate content inside `MorphView`.
+- After launching an app or copying content, call `host.collapse()`.
+
+### Styling, motion, and zero-idle CPU
+
+- **Scaling:** always `Theme.px(N)` (no raw pixel literals).
+- **Fonts/icons:** `Theme.fontFamily`, `Theme.monoFamily`, `Theme.iconFamily`, `Icon { name: "<material_symbol>" }`.
+- **Motion:** `Spring { }` for geometry; `NumberAnimation` with cubic easing for opacity/color. Enter slower than exit (`Theme.fadeIn` / `Theme.fadeOut`). Do not animate `Shape` tessellation; `NotchShape` already animates `Rectangle` primitives plus static ears.
+- **Zero-idle CPU:** heavy or continuous work (cava spectrum, MPRIS position polling) is reference-counted via `activeConsumers` and must be 0% when nothing visible needs it. Preserve this pattern.
+- **Reduced motion:** not implemented yet; if you add motion, keep durations/amplitudes centralized so it can be added in `Theme`.
 
 ---
 
-## 4. IPC Reference (`IslandIpc.qml`)
+## 4. Persistence Paths (XDG-aware)
+
+All paths fall back to the legacy locations when the XDG variable is unset.
+
+| Purpose | Path |
+|---|---|
+| Preferences | `${XDG_CONFIG_HOME:-~/.config}/dynamic-notch/preferences.json` |
+| Hyprland overrides | `${XDG_CONFIG_HOME:-~/.config}/dynamic-notch/hyprland-settings.json` |
+| App pins | `${XDG_CONFIG_HOME:-~/.config}/dynamic-notch/pins.json` |
+| Launcher usage | `${XDG_STATE_HOME:-~/.local/state}/dynamic-notch/launcher-usage.json` |
+| Notes (placeholder) | `${XDG_STATE_HOME:-~/.local/state}/dynamic-notch/notes/` |
+| Calculator history | `${XDG_STATE_HOME:-~/.local/state}/dynamic-notch/` |
+| Weather cache | `${XDG_CACHE_HOME:-~/.cache}/dynamic-notch/weather/` |
+| Clipboard thumbnails | `${XDG_CACHE_HOME:-~/.cache}/dynamic-notch/cliphist-thumbs/` |
+| Wallpaper selection | `${XDG_CACHE_HOME:-~/.cache}/dynamic-notch/wallpaper` + `wallpaper-dir` |
+| Legacy wallpaper files | `~/.cache/dynamic-notch-wallpaper`, `~/.cache/dynamic-notch-walldir` (read-only migration fallback) |
+| Recordings | `${XDG_VIDEOS_DIR:-$(xdg-user-dir VIDEOS || ~/Videos)}/Recordings` |
+
+Prefer `Quickshell.env("XDG_*")` with the documented fallback. Do not add `$HOME/Pictures`, `$HOME/Wallpapers`, or distro-specific directories; use `xdg-user-dir` and user-selected folders.
+
+---
+
+## 5. IPC Reference (`IslandIpc.qml`)
 
 Target name: `island` (`qs -p . ipc call island <command> [args...]`, or `qs ipc --pid <PID> call island ...`).
 
 - **Navigation:** `toggle`, `close`, `open <panel>`, `media`, `mixer`, `nextPanel`, `prevPanel`
-- **Audio & Media:** `volUp`, `volDown`, `mute`, `toggleMic`, `playPause`, `nextTrack`, `prevTrack`
-- **System & Capture:** `dnd`, `record`, `refreshWeather`, `toggleKeepAwake`, `toggleNightLight`, `screenshotRegion`, `screenshotFull`, `screenshotTaken <mode>`
-- **Auth:** `askpass <msg> <actionId> <replyFile>`
+- **Audio & media:** `volUp`, `volDown`, `mute`, `cycleSink`, `toggleMic`, `playPause`, `nextTrack`, `prevTrack`
+- **System & capture:** `dnd`, `record`, `refreshWeather`, `toggleKeepAwake`, `toggleNightLight`, `screenshotRegion`, `screenshotFull`, `screenshotTaken <mode>`
+- **Settings app:** `settingsApp`, `openSettingsCategory <category>`
 - **External Live Activity:** `liveStart <id> <label> <icon> <progress>`, `liveProgress <id> <progress> <label>`, `liveDone <id> <ok>`, `liveClear <id>`
+- **Deferred:** `askpass <msg> <actionId> <replyFile>` is non-functional; see `docs/KNOWN-ISSUES.md`.
 
 ---
 
-## 5. Current Repository State at Handoff
+## 6. Current Repository State
 
-- **Latest commit:** `66736ed` (`feat: ILA Track change in fullscreen`).
-- **Uncommitted WIP changes in working tree** (do not discard without checking with the user):
-  - `services/Media.qml`: added `property color trackAccent: "#5EEAD4"`.
-  - `components/LiveSlotContent.qml`: animated media icon scale/opacity on play/pause, `AudioWave` colored with `Media.trackAccent`, pulsing opacity animation on paused timer.
-  - `services/Audio.qml`: added `sinkName`, `sinkIcon`, and `volumeStepped` / `micMuteToggled` / `sinkSwitched` signals.
-  - `services/Clipboard.qml`: added `lastKind`, `lastPreview`, `lastColorHex` metadata for richer clipboard OSDs.
-  - `services/Recorder.qml`: added `recordingSaved(filePath, durationText)` signal and `lastSavedDuration` property.
+- **Latest commit:** `cda336c` (`feat: full perimeter rim glow and 3-state settings selector`).
+- **Working tree:** `SettingsWindow.qml` and `services/HyprConf.qml` contain pre-existing WIP changes. Do not discard them. New documentation and path/translation fixes are uncommitted as well; inspect `git status` before starting.
+- **Deferred:** polkit/sudo askpass (`Auth.qml`, `AuthPanel.qml`; automatic polkit registration is disabled), Duo Live Activity (`DuoBubble.qml`). See `docs/KNOWN-ISSUES.md`.
+- **Notes** are an intentional placeholder, not a service.
+- **Docs must stay in sync:** when adding a service/panel/component, update this file, `docs/PANELS.md`, and the README feature list.
 
 ---
 
-## 6. Running, Testing & Verification
+## 7. Running, Testing & Verification
 
 ```bash
-# Run in current Wayland/Hyprland session (low-memory wrapper)
+# Run with the low-memory wrapper
 ./scripts/run.sh
 
 # Or run with a timeout during automated verification so no orphan process remains
@@ -158,7 +199,14 @@ qs ipc --pid "$PID" call island open settings
 grim -g "X,Y WxH" /tmp/test.png
 ```
 
-If modifying `native/` instead of the Quickshell QML files:
+- Use `qs ipc --pid "$PID"` so tests target the test instance, not the user's running shell.
+- For QML changes, verify on a real Hyprland session; `qmllint` is useful for syntax but does not know Quickshell types.
+- Idle CPU must stay near 0%. Check with `pidstat -p "$(pgrep -n qs)" 1 30`.
+- Test both single-monitor and multi-monitor, scale `0.75` / `1.15` / `2.0`, and fullscreen/game mode.
+- After editing docs, check that the counts and paths in this file still match the tree.
+
+If modifying `native/` instead of the Quickshell files:
+
 ```bash
 cmake -B native/build -S native && cmake --build native/build
 ```

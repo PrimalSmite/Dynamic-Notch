@@ -4,7 +4,7 @@ import Quickshell.Io
 import qs.services
 import qs.components
 
-// Quick notes panel (saved in ~/.local/state/dynamic-notch/notes/).
+// Quick notes panel (saved under $XDG_STATE_HOME/dynamic-notch/notes/).
 Item {
     id: root
     property var host: null
@@ -22,7 +22,10 @@ Item {
         editor.forceActiveFocus();
     }
 
-    readonly property string notesDir: Quickshell.env("HOME") + "/.local/state/dynamic-notch/notes"
+    readonly property string stateDir: (Quickshell.env("XDG_STATE_HOME")
+                                       || (Quickshell.env("HOME") + "/.local/state")) + "/dynamic-notch"
+    readonly property string notesDir: stateDir + "/notes"
+    readonly property string legacyNotesDir: Quickshell.env("HOME") + "/.local/state/dynamic-notch/notes"
 
     function refreshList() {
         listProc.running = false;
@@ -58,7 +61,12 @@ Item {
 
     function saveCurrent() {
         if (!currentPath) return;
-        Quickshell.execDetached(["sh", "-c", "mkdir -p \"$1\" && printf '%s' \"$2\" > \"$3\"", "_", notesDir, editor.text, currentPath]);
+        // Write to a temp file first so a crash or a closed panel never truncates an existing note.
+        Quickshell.execDetached([
+            "sh", "-c",
+            "mkdir -p \"$1\" && tmp=\"$3.tmp.$$\" && printf '%s' \"$2\" > \"$tmp\" && mv -f \"$tmp\" \"$3\"",
+            "_", notesDir, editor.text, currentPath
+        ]);
     }
 
     Timer {
@@ -72,8 +80,12 @@ Item {
         running: true
         command: [
             "sh", "-c",
-            "mkdir -p ~/.local/state/dynamic-notch/notes && "
-            + "ls -1t ~/.local/state/dynamic-notch/notes/*.md 2>/dev/null"
+            "N=\"$1\"; L=\"$2\"; mkdir -p \"$N\"; " +
+            "if [ \"$N\" != \"$L\" ] && [ -d \"$L\" ] && [ ! -e \"$N/.migrated\" ]; then " +
+            "  cp -n \"$L\"/*.md \"$N\"/ 2>/dev/null; : > \"$N/.migrated\"; " +
+            "fi; " +
+            "ls -1t \"$N\"/*.md 2>/dev/null",
+            "_", notesDir, legacyNotesDir
         ]
         stdout: StdioCollector {
             onStreamFinished: {

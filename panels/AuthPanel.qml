@@ -4,6 +4,8 @@ import qs.services
 import qs.components
 
 // Polkit / sudo password prompt panel styled after macOS/iOS Notch.
+// DEFERRED / KNOWN-BROKEN: keep as a reference; the prompt never appears.
+// See docs/KNOWN-ISSUES.md. Do not link this panel from user-facing docs.
 Item {
     id: root
     property var host: null

@@ -278,7 +278,7 @@ Item {
 
                 Text {
                     anchors.centerIn: parent
-                    text: "Start Timer"
+                    text: "Start timer"
                     color: root.accentOrange
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.px(14)

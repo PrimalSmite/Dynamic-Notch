@@ -21,13 +21,18 @@ Singleton {
         return allWalls.filter(w => w.startsWith(prefix));
     }
 
-    readonly property string stateFile: Quickshell.env("HOME") + "/.cache/dynamic-notch-wallpaper"
-    readonly property string dirFile: Quickshell.env("HOME") + "/.cache/dynamic-notch-walldir"
+    readonly property string cacheDir: (Quickshell.env("XDG_CACHE_HOME")
+                                        || (Quickshell.env("HOME") + "/.cache")) + "/dynamic-notch"
+    readonly property string stateFile: cacheDir + "/wallpaper"
+    readonly property string dirFile: cacheDir + "/wallpaper-dir"
+    readonly property string legacyStateFile: Quickshell.env("HOME") + "/.cache/dynamic-notch-wallpaper"
+    readonly property string legacyDirFile: Quickshell.env("HOME") + "/.cache/dynamic-notch-walldir"
 
     function fileUrl(path) {
         if (!path) return "";
         if (path.startsWith("file://")) return path;
-        return "file://" + encodeURI(path);
+        // Encode each path segment so '#', '?' and spaces survive the file:// round-trip.
+        return "file://" + path.split("/").map((part, i) => i === 0 ? "" : encodeURIComponent(part)).join("/");
     }
 
     function apply(path) {
@@ -37,9 +42,10 @@ Singleton {
 
         const script = '
             W="$1"
-            mkdir -p ~/.cache
-            printf "%s" "$W" > ~/.cache/dynamic-notch-wallpaper
-            ln -sf "$W" ~/.cache/current-wallpaper
+            CACHE="$2"
+            mkdir -p "$CACHE"
+            printf "%s" "$W" > "$CACHE/wallpaper"
+            ln -sf "$W" "$CACHE/current-wallpaper"
 
             if command -v awww >/dev/null 2>&1; then
                 pgrep -x awww-daemon >/dev/null 2>&1 || (awww-daemon >/dev/null 2>&1 & sleep 0.25)
@@ -65,7 +71,7 @@ Singleton {
                 fi
             fi
         ';
-        Quickshell.execDetached(["sh", "-c", script, "_", path]);
+        Quickshell.execDetached(["sh", "-c", script, "_", path, root.cacheDir]);
     }
 
     function pickRandom() {
@@ -129,15 +135,19 @@ Singleton {
         running: true
         command: [
             "sh", "-c",
-            "CACHE_DIR=\"${XDG_CACHE_HOME:-$HOME/.cache}\"; " +
-            "if [ -f \"$CACHE_DIR/dynamic-notch-wallpaper\" ]; then " +
-            "  W=$(cat \"$CACHE_DIR/dynamic-notch-wallpaper\"); " +
+            "S=\"$1\"; D=\"$2\"; LS=\"$3\"; LD=\"$4\"; " +
+            "S_FILE=\"$S\"; D_FILE=\"$D\"; " +
+            "[ -f \"$S_FILE\" ] || S_FILE=\"$LS\"; " +
+            "[ -f \"$D_FILE\" ] || D_FILE=\"$LD\"; " +
+            "if [ -f \"$S_FILE\" ]; then " +
+            "  W=$(cat \"$S_FILE\"); " +
             "  [ -f \"$W\" ] && printf 'SAVED:%s\\n' \"$W\"; " +
             "fi; " +
-            "if [ -f \"$CACHE_DIR/dynamic-notch-walldir\" ]; then " +
-            "  D=$(cat \"$CACHE_DIR/dynamic-notch-walldir\"); " +
-            "  [ -d \"$D\" ] && printf 'DIR:%s\\n' \"$D\"; " +
-            "fi"
+            "if [ -f \"$D_FILE\" ]; then " +
+            "  DVAL=$(cat \"$D_FILE\"); " +
+            "  [ -d \"$DVAL\" ] && printf 'DIR:%s\\n' \"$DVAL\"; " +
+            "fi",
+            "_", root.stateFile, root.dirFile, root.legacyStateFile, root.legacyDirFile
         ]
         stdout: StdioCollector {
             onStreamFinished: {
@@ -164,19 +174,18 @@ Singleton {
         id: scanProc
         command: [
             "sh", "-c",
-            "CACHE_DIR=\"${XDG_CACHE_HOME:-$HOME/.cache}\"; " +
-            "CUSTOM=$( [ -f \"$CACHE_DIR/dynamic-notch-walldir\" ] && cat \"$CACHE_DIR/dynamic-notch-walldir\" || true ); " +
+            "D_FILE=\"$1\"; L_FILE=\"$2\"; " +
+            "CUSTOM=$( [ -f \"$D_FILE\" ] && cat \"$D_FILE\" || ( [ -f \"$L_FILE\" ] && cat \"$L_FILE\" ) || true ); " +
             "PIC_DIR=$(xdg-user-dir PICTURES 2>/dev/null || echo \"${XDG_PICTURES_DIR:-$HOME/Pictures}\"); " +
             "for d in \"$CUSTOM\" " +
             "  \"$PIC_DIR/Wallpapers\" \"$PIC_DIR/wallpapers\" " +
-            "  \"$HOME/Pictures/Wallpapers\" \"$HOME/Pictures/wallpapers\" " +
-            "  \"$HOME/Wallpapers\" \"$HOME/wallpapers\" " +
-            "  \"$PIC_DIR\" \"$HOME/Pictures\" " +
+            "  \"$PIC_DIR\" " +
             "  \"${XDG_DATA_HOME:-$HOME/.local/share}/wallpapers\" " +
             "  \"/usr/share/wallpapers\" \"/usr/share/backgrounds\"; do " +
             "  [ -n \"$d\" ] && [ -d \"$d\" ] && find -L \"$d\" -maxdepth 3 -type f " +
             "    \\( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' \\) 2>/dev/null; " +
-            "done | awk '!seen[$0]++' | head -n 160"
+            "done | awk '!seen[$0]++' | head -n 160",
+            "_", root.dirFile, root.legacyDirFile
         ]
         stdout: StdioCollector {
             onStreamFinished: {
@@ -205,7 +214,7 @@ Singleton {
                 if (!picked) return;
                 root.customDir = picked;
                 root.selectedFolder = picked;
-                Quickshell.execDetached(["sh", "-c", "mkdir -p ~/.cache && printf '%s' \"$1\" > ~/.cache/dynamic-notch-walldir", "_", picked]);
+                Quickshell.execDetached(["sh", "-c", "mkdir -p \"$1\" && printf '%s' \"$2\" > \"$3\"", "_", root.cacheDir, picked, root.dirFile]);
                 root.refresh();
             }
         }

@@ -8,8 +8,8 @@ import QtQuick
 // - Manages standalone SettingsWindow state (windowOpen, activeCategory)
 // - Reads live Hyprland options (hyprctl getoption -j), monitors, and binds
 // - Applies changes immediately via hyprctl keyword
-// - Persists overrides to ~/.config/dynamic-notch/hyprland-settings.json
-// - Syncs matching variables to ~/.config/hypr/variables.lua and ~/.config/hypr/hyprland-gui.lua
+// - Persists overrides to $XDG_CONFIG_HOME/dynamic-notch/hyprland-settings.json
+// - Syncs matching variables to $XDG_CONFIG_HOME/hypr/variables.lua and hyprland-gui.lua
 Singleton {
     id: root
 
@@ -41,9 +41,10 @@ Singleton {
     }
 
     // ── Paths ──
-    readonly property string configDir: (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/dynamic-notch"
+    readonly property string xdgConfigDir: Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")
+    readonly property string configDir: xdgConfigDir + "/dynamic-notch"
     readonly property string profilePath: configDir + "/hyprland-settings.json"
-    readonly property string hyprDir: (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/hypr"
+    readonly property string hyprDir: xdgConfigDir + "/hypr"
     readonly property string varsLuaPath: hyprDir + "/variables.lua"
     readonly property string guiLuaPath: hyprDir + "/hyprland-gui.lua"
 
@@ -330,7 +331,7 @@ Singleton {
         ]);
     }
 
-    // ── Debounced & Atomic Sync of ~/.config/hypr/variables.lua ──
+    // ── Debounced & Atomic Sync of $XDG_CONFIG_HOME/hypr/variables.lua ──
     property var _pendingVarsLua: ({})
     Timer {
         id: varsLuaFlushTimer
@@ -378,7 +379,7 @@ Singleton {
         Quickshell.execDetached(["python3", "-c", py, varsLuaPath, JSON.stringify(updates)]);
     }
 
-    // ── Atomic Sync of ~/.config/hypr/hyprland/input.lua (kb_layout & kb_options) ──
+    // ── Atomic Sync of $XDG_CONFIG_HOME/hypr/hyprland/input.lua (kb_layout & kb_options) ──
     function setKeyboardConfig(layoutStr, optionsStr) {
         if (layoutStr !== undefined && layoutStr !== null) {
             kbLayout = String(layoutStr).trim();
@@ -415,12 +416,12 @@ Singleton {
             if (!fam) return;
             const py =
                 "import os, re, sys, subprocess\n" +
-                "fam, sz = sys.argv[1], sys.argv[2]\n" +
+                "fam, sz, xdg = sys.argv[1], sys.argv[2], sys.argv[3]\n" +
                 "font_spec = f'{fam} {sz}'\n" +
                 "for key in ['font-name', 'document-font-name']:\n" +
                 "    subprocess.run(['gsettings', 'set', 'org.gnome.desktop.interface', key, font_spec], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n" +
                 "for sub in ['gtk-3.0/settings.ini', 'gtk-4.0/settings.ini']:\n" +
-                "    p = os.path.expanduser('~/.config/' + sub)\n" +
+                "    p = os.path.join(xdg, sub)\n" +
                 "    os.makedirs(os.path.dirname(p), exist_ok=True)\n" +
                 "    txt = open(p, encoding='utf-8').read() if os.path.exists(p) else '[Settings]\\n'\n" +
                 "    if re.search(r'^gtk-font-name\\s*=', txt, re.M):\n" +
@@ -432,7 +433,7 @@ Singleton {
                 "    open(tmp, 'w', encoding='utf-8').write(txt)\n" +
                 "    os.replace(tmp, p)\n" +
                 "for sub in ['qt6ct/qt6ct.conf', 'qt5ct/qt5ct.conf']:\n" +
-                "    p = os.path.expanduser('~/.config/' + sub)\n" +
+                "    p = os.path.join(xdg, sub)\n" +
                 "    if not os.path.exists(p): continue\n" +
                 "    txt = open(p, encoding='utf-8').read()\n" +
                 "    qfont = f'\"{fam},{sz},-1,5,400,0,0,0,0,0,0,0,0,0,0,1\"'\n" +
@@ -441,7 +442,7 @@ Singleton {
                 "        tmp = f'{p}.tmp.{os.getpid()}'\n" +
                 "        open(tmp, 'w', encoding='utf-8').write(txt)\n" +
                 "        os.replace(tmp, p)\n";
-            Quickshell.execDetached(["python3", "-c", py, fam, String(sz)]);
+            Quickshell.execDetached(["python3", "-c", py, fam, String(sz), root.xdgConfigDir]);
         }
     }
 
@@ -644,8 +645,8 @@ Singleton {
         id: guiLuaMonProc
         command: [
             "python3", "-c",
-            "import re, json, os\n" +
-            "p = os.path.expanduser('~/.config/hypr/hyprland-gui.lua')\n" +
+            "import re, json, os, sys\n" +
+            "p = os.path.join(sys.argv[1], 'hyprland-gui.lua')\n" +
             "res = {}\n" +
             "if os.path.exists(p):\n" +
             "    txt = open(p, encoding='utf-8').read()\n" +
@@ -660,7 +661,8 @@ Singleton {
             "        cm = re.search(r'\\bcm\\s*=\\s*\"([^\"]+)\"', blk)\n" +
             "        if cm: cfg['cm'] = cm.group(1)\n" +
             "        res[om.group(1)] = cfg\n" +
-            "print(json.dumps(res))"
+            "print(json.dumps(res))",
+            root.hyprDir
         ]
         stdout: StdioCollector {
             onStreamFinished: {
@@ -689,9 +691,9 @@ Singleton {
         id: bindsProc
         command: [
             "python3", "-c",
-            "import re, json, os\n" +
-            "vp = os.path.expanduser('~/.config/hypr/variables.lua')\n" +
-            "kp = os.path.expanduser('~/.config/hypr/hyprland/keybinds.lua')\n" +
+            "import re, json, os, sys\n" +
+            "vp = os.path.join(sys.argv[1], 'variables.lua')\n" +
+            "kp = os.path.join(sys.argv[1], 'hyprland/keybinds.lua')\n" +
             "out = []\n" +
             "var_labels = {\n" +
             "    'kbTerminal': ('Apps', 'Open Terminal'),\n" +
@@ -754,7 +756,8 @@ Singleton {
             "        m = re.search(r'^\\s*' + k + r'\\s*=\\s*\"([^\"]*)\"', vtxt, re.M)\n" +
             "        if m and m.group(1):\n" +
             "            out.append({'category': cat, 'label': lbl, 'keys': m.group(1), 'cmd': '', 'source': 'vars', 'lineNo': 0, 'isIpc': False, 'varKey': k, 'editable': True})\n" +
-            "print(json.dumps(out, ensure_ascii=False))"
+            "print(json.dumps(out, ensure_ascii=False))",
+            root.hyprDir
         ]
         stdout: StdioCollector {
             onStreamFinished: {
@@ -868,8 +871,8 @@ Singleton {
         id: varsReadProc
         command: [
             "python3", "-c",
-            "import re, json, os\n" +
-            "p = os.path.expanduser('~/.config/hypr/variables.lua')\n" +
+            "import re, json, os, sys\n" +
+            "p = os.path.join(sys.argv[1], 'variables.lua')\n" +
             "res = {}\n" +
             "if os.path.exists(p):\n" +
             "    txt = open(p, encoding='utf-8').read()\n" +
@@ -879,7 +882,8 @@ Singleton {
             "        else:\n" +
             "            m2 = re.search(r'^\\s*' + k + r'\\s*=\\s*([0-9.]+)', txt, re.M)\n" +
             "            if m2: res[k] = float(m2.group(1)) if '.' in m2.group(1) else int(m2.group(1))\n" +
-            "print(json.dumps(res))"
+            "print(json.dumps(res))",
+            root.hyprDir
         ]
         stdout: StdioCollector {
             onStreamFinished: {

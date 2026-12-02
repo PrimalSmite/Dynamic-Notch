@@ -224,7 +224,7 @@ FloatingWindow {
  { label: "Auto-Collapse Island", sub: "Collapse when cursor leaves", cat: "island", catName: "Island & Notch", icon: "unfold_less", kw: " auto collapse" },
  { label: "Hide Notch in Fullscreen / Games", sub: "Auto-hide in games and fullscreen", cat: "island", catName: "Island & Notch", icon: "sports_esports", kw: " fullscreen hide games" },
  { label: "Volume & Layout OSD", sub: "On-screen display popups", cat: "island", catName: "Island & Notch", icon: "notifications", kw: "osd " },
- { label: "Live Activity (Wings)", sub: "Wings style, media, mic, clipboard (Duo WIP)", cat: "island", catName: "Island & Notch", icon: "hdr_strong", kw: "live activity duo glow" },
+ { label: "Live Activity (Wings)", sub: "Wings style, media, mic, clipboard (Duo deferred)", cat: "island", catName: "Island & Notch", icon: "hdr_strong", kw: "live activity duo glow" },
  // Appearance & Wallpaper
  { label: "System & UI Font", sub: "Choose font with live preview", cat: "appearance", catName: "Appearance & Wallpaper", icon: "font_download", action: "fontModal", kw: " font family typeface" },
  { label: "Font Size", sub: "Global font size (10–18 px)", cat: "appearance", catName: "Appearance & Wallpaper", icon: "format_size", action: "fontModal", kw: " font size px" },
@@ -1058,7 +1058,7 @@ FloatingWindow {
  }
  PillButton {
  width: (parent.width - Theme.px(6)) / 2
- label: "Duo Bubble (not working yet)"
+ label: "Duo Bubble (deferred)"
  iconName: "hdr_strong"
  active: false
  enabled: false
@@ -1083,6 +1083,7 @@ FloatingWindow {
  { key: "liveTrackOsd", name: "Track Change OSD" },
  { key: "liveModeOsd", name: "System Mode OSD" },
  { key: "liveGamepadOsd", name: "Gamepad OSD" },
+ { key: "liveUsbOsd", name: "USB Drive OSD" },
  { key: "liveAmbientGlow", name: "Ambient Rim Glow" }
  ]
  Column {

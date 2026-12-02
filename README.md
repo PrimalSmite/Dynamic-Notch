@@ -2,22 +2,14 @@
 
 > [!WARNING]
 > **Personal Desktop Setup & Heavy WIP**
-> 
-> Этот репозиторий полностью **навайбкожен** и сделан исключительно под моё личное рабочее место и привычки (Desktop Hyprland). Проект всё ещё в активной разработке (**WIP**).
-> 
-> Здесь **отсутствуют многие типичные laptop-функции**: нет индикатора батареи, нет виджетов управления Wi-Fi сетями и Bluetooth (всё завязано на проводной LAN и стационарный ПК).
-> 
-> Большинство изменений я проверяю и тестирую лично, но из-за нехватки глубоких знаний QML часто полагаюсь на помощь ИИ. Я полностью открыт к любым улучшениям, пуллреквестам и предложениям!
-> 
-> ---
-> 
-> This repository is heavily **vibecoded** and tailored exclusively for my personal desktop workflow and habits (Desktop Hyprland). The project is still an active work in progress (**WIP**).
-> 
-> **Many typical laptop features are completely absent**: there is no battery indicator, no Wi-Fi management widgets, and no Bluetooth controls (everything is tailored for a stationary PC and wired LAN).
-> 
-> I test and verify most changes personally on my daily setup, but due to limited QML expertise, I frequently rely on AI assistance. I am completely open to community contributions, cleanups, suggestions, and pull requests!
+>
+> This repository is heavily **vibecoded** and tailored to one personal desktop workflow (Hyprland on a stationary PC). The project is an active work in progress.
+>
+> **Typical laptop features are intentionally absent**: there is no battery indicator, no Wi-Fi network manager, and no Bluetooth controls (wired LAN is assumed).
+>
+> Most changes are tested on the author's machine, but QML expertise is limited, so AI assistance is used frequently. Contributions, cleanups, and suggestions are welcome.
 
-Dynamic Notch and comprehensive Control Center for Wayland (**Hyprland**), built with QML using [Quickshell](https://outfoxxed.me/quickshell/).
+Dynamic Notch is a Dynamic Island and control center for Wayland (**Hyprland**), built with QML on [Quickshell](https://outfoxxed.me/quickshell/).
 
 ---
 
@@ -116,7 +108,7 @@ Dynamic Notch and comprehensive Control Center for Wayland (**Hyprland**), built
   - Native fullscreen and game detection to automatically hide or yield focus during gameplay.
 - **Live Activity & Instant OSD**:
   - Unified priority queue for persistent wings: Screen Recorder, Timer/Stopwatch, Media Player (album art + 4-band `cava` audio-reactive wave), Microphone Privacy, Thermal/Load alerts, System Modes, Muted Output, and IPC background tasks.
-  - Supports both **Inside Notch** (side-by-side dual widgets with scroll-wheel cycling and transition animations) and **Duo Circles** modes, configurable in Settings.
+  - Supports **Inside Notch** (side-by-side dual widgets with scroll-wheel cycling and transition animations). The **Duo Circles** mode is currently deferred and disabled.
   - Compact, uniform-width **Instant OSD** popups for Keyboard Layout (`EN English` / `RU Russian`), Clipboard Copy, Do Not Disturb, and Caps Lock with bidirectional rolling transitions and icon spring feedback.
 - **Rich Interactive Panels**:
   - **Settings & Control Center (`settings`)**:
@@ -145,12 +137,16 @@ Dynamic Notch and comprehensive Control Center for Wayland (**Hyprland**), built
     - Master volume, default input/output switcher, and per-application audio stream controls.
   - **Clipboard History (`clipboard`)**:
     - Clipboard history with image thumbnail previews powered by `cliphist` and `wl-copy`.
-  - **Quick Notes (`notes`)**:
-    - Scratchpad Markdown notes persisted to `~/.local/state/dynamic-notch/notes/`.
+  - **Quick Notes (`notes`)** — placeholder:
+    - Minimal Markdown scratchpad persisted under `${XDG_STATE_HOME:-~/.local/state}/dynamic-notch/notes/`. No search or quick-capture yet.
   - **Power Menu (`power`)**:
     - Lock screen, suspend, logout, reboot, and power off with confirmation.
-  - **Polkit Agent (`auth`)**:
-    - Integrated notch authentication prompt for sudo and polkit actions.
+  - **Standalone Settings App**:
+    - Hyprland/system settings window (`SettingsWindow.qml`): monitors, layout, decoration, input, keybinds, and Island/UI options, with live `hyprctl` apply.
+  - **Gamepad OSD**:
+    - Connect/disconnect feedback for wired, Bluetooth, and 2.4 GHz dongle controllers.
+  - **USB Drive OSD**:
+    - Connect/disconnect feedback for USB flash drives and external USB storage, with the drive label and a status badge.
 
 ---
 
@@ -166,10 +162,15 @@ Dynamic Notch and comprehensive Control Center for Wayland (**Hyprland**), built
 - `grim`, `slurp` (screenshot capture and screen region selection)
 - `gpu-screen-recorder` (screen and window recording)
 - `cava` (optional, 4-band audio-reactive wave in Media Live Activity)
-- `brightnessctl` (optional, display brightness control)
 - `hyprsunset` (optional, night light color temperature)
 - `curl` (weather API and IP geolocation)
 - `libnotify` (`notify-send` for desktop toast notifications)
+- `python3` (Hyprland settings sync and keybind editing)
+- `xdg-user-dirs` (resolve XDG Pictures/Videos directories)
+- `awww`, `swww`, or `hyprpaper` (optional; apply wallpapers)
+- `zenity` or `kdialog` (optional; wallpaper folder/file picker)
+- `brightnessctl` or `ddcutil` (optional; display brightness)
+- A system polkit agent such as `hyprpolkitagent` (required for polkit prompts; the built-in prompt is deferred)
 
 ### Recommended Fonts
 - **Interface**: *SF Pro Display* (`apple-fonts`, configurable via Settings panel)
@@ -247,11 +248,6 @@ exec-once = ~/.config/quickshell/dynamic-notch/scripts/run.sh -d
 # or: exec-once = qs -d -p ~/.config/quickshell/dynamic-notch
 ```
 
-#### Optional: Integrated `sudo` Askpass
-```bash
-export SUDO_ASKPASS="$HOME/.config/quickshell/dynamic-notch/scripts/sudo-askpass.sh"
-```
-
 ---
 
 ## IPC Keybindings & Hotkeys
@@ -278,6 +274,7 @@ hl.bind("SUPER + N", notch_cmd("open notifications"))
 hl.bind("SUPER + M", notch_cmd("open mixer"))
 hl.bind("SUPER + W", notch_cmd("open weather"))
 hl.bind("SUPER + S", notch_cmd("open settings"))
+hl.bind("SUPER + Shift + S", notch_cmd("settingsApp"))
 hl.bind("SUPER + Escape", notch_cmd("close"))
 
 -- Media & Volume keys (with locked/repeating flags)
@@ -302,6 +299,7 @@ bind = SUPER, N, exec, qs -p ~/.config/quickshell/dynamic-notch ipc call island 
 bind = SUPER, M, exec, qs -p ~/.config/quickshell/dynamic-notch ipc call island open mixer
 bind = SUPER, W, exec, qs -p ~/.config/quickshell/dynamic-notch ipc call island open weather
 bind = SUPER, S, exec, qs -p ~/.config/quickshell/dynamic-notch ipc call island open settings
+bind = SUPER SHIFT, S, exec, qs -p ~/.config/quickshell/dynamic-notch ipc call island settingsApp
 bind = SUPER, Escape, exec, qs -p ~/.config/quickshell/dynamic-notch ipc call island close
 
 # Media & Volume shortcuts
@@ -315,7 +313,20 @@ bind = , XF86AudioPrev,        exec, qs -p ~/.config/quickshell/dynamic-notch ip
 
 ---
 
+## Known Issues & Deferred Work
+
+- **Polkit / sudo askpass** (`auth`) is non-functional and shelved. Its polkit-agent registration is disabled so the shell cannot intercept system prompts; use the desktop's normal polkit agent.
+- **Duo Live Activity** is disabled; inline wings are the supported layout.
+- **Notes** are a placeholder, not a service.
+- Optional tools (`cava`, `cliphist`, `gpu-screen-recorder`, `hyprsunset`, `grim`/`slurp`, wallpaper daemons) must degrade gracefully when missing.
+
+See [docs/KNOWN-ISSUES.md](docs/KNOWN-ISSUES.md) for details.
+
+---
+
 ## Documentation
 
-- Architecture, panel contracts, and service APIs: [docs/PANELS.md](docs/PANELS.md)
+- Architecture, panel contracts, terminology, and service APIs: [docs/PANELS.md](docs/PANELS.md)
+- Deferred features and known limitations: [docs/KNOWN-ISSUES.md](docs/KNOWN-ISSUES.md)
 - Agent handoff & developer onboarding guide: [AGENTS.md](AGENTS.md)
+- Current project handoff and backlog: [HANDOFF.md](HANDOFF.md)

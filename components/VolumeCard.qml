@@ -19,6 +19,7 @@ Rectangle {
         return s.trim() || "Audio Output";
     }
 
+    // Russian words below are PipeWire device descriptions used for icon detection, not UI copy.
     function sinkIcon(n) {
         if (!n) return "volume_up";
         const name = ((n.description || "") + " " + (n.name || "")).toLowerCase();

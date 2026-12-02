@@ -5,7 +5,7 @@ import QtQuick
 
 // IPC for Hyprland keybindings:
 //   qs -p <path> ipc call island toggle
-//   qs -p <path> ipc call island open launcher     (launcher, notifications, mixer, sysmon, recorder, timer, wallpaper, clipboard, notes, settings, power, calendar, weather, media, auth)
+//   qs -p <path> ipc call island open launcher     (launcher, notifications, mixer, sysmon, recorder, timer, wallpaper, clipboard, notes, settings, power, calendar, weather, media)
 //   qs -p <path> ipc call island close
 //   qs -p <path> ipc call island nextPanel / prevPanel
 //   qs -p <path> ipc call island volUp / volDown / mute
@@ -39,6 +39,7 @@ Singleton {
             else Recorder.start("screen");
         }
         function refreshWeather() { Weather.refresh(); }
+        // DEFERRED: askpass is non-functional; see docs/KNOWN-ISSUES.md.
         function askpass(msg: string, actionId: string, replyFile: string) {
             Auth.openAskpass(msg, actionId, replyFile);
         }

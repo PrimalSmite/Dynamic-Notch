@@ -288,7 +288,7 @@ Item {
                 }
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
-                    text: "All System & Hyprland Settings"
+                    text: "System & Hyprland Settings"
                     color: openFullMa.containsMouse ? Theme.textOnAccent : Theme.text
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.px(11)
@@ -885,7 +885,7 @@ Item {
                         Repeater {
                             model: [
                                 { id: "inline", name: "Inside Notch", icon: "splitscreen_left", wip: false },
-                                { id: "duo",    name: "Duo (not working yet)",  icon: "hdr_strong", wip: true }
+                                { id: "duo",    name: "Duo (deferred)",  icon: "hdr_strong", wip: true }
                             ]
                             delegate: Rectangle {
                                 required property var modelData
@@ -995,7 +995,8 @@ Item {
                                 { key: "liveCapsLock",       name: "Caps Lock OSD",    icon: "keyboard_capslock" },
                                 { key: "liveTrackOsd",       name: "Track Change OSD", icon: "queue_music" },
                                 { key: "liveModeOsd",        name: "System Mode OSD",  icon: "tune" },
-                                { key: "liveGamepadOsd",     name: "Gamepad OSD",      icon: "sports_esports" }
+                                { key: "liveGamepadOsd",     name: "Gamepad OSD",      icon: "sports_esports" },
+                                { key: "liveUsbOsd",         name: "USB Drive OSD",    icon: "usb" }
                             ]
 
                             Rectangle {
@@ -1409,7 +1410,7 @@ Item {
                         }
                         Text {
                             anchors.horizontalCenter: parent.horizontalCenter
-                            text: "Game [G]"
+                            text: "Game Mode [G]"
                             color: root.gameMode ? "#000000" : Theme.text
                             font.family: Theme.fontFamily
                             font.pixelSize: Theme.px(10)
@@ -1440,7 +1441,7 @@ Item {
                         }
                         Text {
                             anchors.horizontalCenter: parent.horizontalCenter
-                            text: "Awake [A]"
+                            text: "Keep Awake [A]"
                             color: root.keepAwake ? "#000000" : Theme.text
                             font.family: Theme.fontFamily
                             font.pixelSize: Theme.px(10)
@@ -1471,7 +1472,7 @@ Item {
                         }
                         Text {
                             anchors.horizontalCenter: parent.horizontalCenter
-                            text: "Record"
+                            text: "Record Screen"
                             color: Theme.text
                             font.family: Theme.fontFamily
                             font.pixelSize: Theme.px(10)
@@ -1694,7 +1695,7 @@ Item {
                                 spacing: Theme.px(5)
                                 Icon { name: "crop"; size: Theme.px(13); color: Theme.text }
                                 Text {
-                                    text: "Region Shot [S]"
+                                    text: "Screenshot Region [S]"
                                     color: Theme.text
                                     font.family: Theme.fontFamily
                                     font.pixelSize: Theme.px(10)
@@ -1721,7 +1722,7 @@ Item {
                                 spacing: Theme.px(5)
                                 Icon { name: "fullscreen"; size: Theme.px(14); color: Theme.text }
                                 Text {
-                                    text: "Full Screen Shot"
+                                    text: "Screenshot Fullscreen"
                                     color: Theme.text
                                     font.family: Theme.fontFamily
                                     font.pixelSize: Theme.px(10)
@@ -1756,7 +1757,7 @@ Item {
                         spacing: Theme.px(5)
                         Icon { name: "tune"; size: Theme.px(14); color: Theme.text }
                         Text {
-                            text: "Pavucontrol"
+                            text: "Audio Control"
                             color: Theme.text
                             font.family: Theme.fontFamily
                             font.pixelSize: Theme.px(10)
@@ -1783,7 +1784,7 @@ Item {
                         spacing: Theme.px(5)
                         Icon { name: "speed"; size: Theme.px(14); color: Theme.text }
                         Text {
-                            text: "Btop"
+                            text: "System Monitor"
                             color: Theme.text
                             font.family: Theme.fontFamily
                             font.pixelSize: Theme.px(10)

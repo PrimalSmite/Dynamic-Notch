@@ -33,6 +33,7 @@ Singleton {
     property int _fetchGen: 0
     property int _searchGen: 0
 
+    // Cyrillic aliases keep the city search usable with a Russian keyboard; they are data, not UI copy.
     readonly property var presetCities: [
         { name: "London", sub: "United Kingdom", aliases: "лондон london", lat: 51.5074, lon: -0.1278 },
         { name: "New York", sub: "United States", aliases: "нью-йорк new york nyc", lat: 40.7128, lon: -74.0060 },
