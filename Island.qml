@@ -553,6 +553,13 @@ PanelWindow {
         }
     }
     // ── Lightweight album-art accent color sampler (runs once per cover change) ──
+    // Context2D.drawImage() does NOT sample the Image item's texture: Qt resolves the
+    // item to its `source` URL and makes the Canvas load its own pixmap asynchronously.
+    // Requesting a paint straight from Image.onStatusChanged therefore paints an empty
+    // canvas, and a hidden Canvas never repaints once its pixmap arrives — the accent
+    // used to fall back to white depending on which Island painted first (e.g. with a
+    // second monitor disabled). The Canvas now loads the URL explicitly, repaints from
+    // onImageLoaded and refuses to publish an accent until real pixels are read.
     Image {
         id: artSamplerImg
         visible: false
@@ -564,8 +571,9 @@ PanelWindow {
         sourceSize: Qt.size(16, 16)
         onStatusChanged: {
             if (status === Image.Ready && source !== "") {
+                artSamplerCanvas.loadImage(source);
                 artSamplerCanvas.requestPaint();
-            } else if (status === Image.Null || source === "") {
+            } else if (status === Image.Null || status === Image.Error || source === "") {
                 Media.trackAccent = Theme.mint;
             }
         }
@@ -575,16 +583,26 @@ PanelWindow {
         visible: false
         width: 8
         height: 8
+        // Do not remove: repaints the empty first pass once the Canvas pixmap is loaded.
+        onImageLoaded: requestPaint()
         onPaint: {
             const ctx = getContext("2d");
-            if (!ctx || artSamplerImg.status !== Image.Ready) return;
+            if (!ctx || artSamplerImg.source === "" || artSamplerImg.status !== Image.Ready) return;
+            if (isImageError(artSamplerImg.source)) {
+                Media.trackAccent = Theme.mint;
+                return;
+            }
+            // drawImage() silently no-ops while the pixmap loads; sample only once it is ready.
+            if (!isImageLoaded(artSamplerImg.source)) return;
             ctx.clearRect(0, 0, 8, 8);
             ctx.drawImage(artSamplerImg, 0, 0, 8, 8);
             const data = ctx.getImageData(0, 0, 8, 8).data;
             let bestR = 94, bestG = 234, bestB = 212, bestScore = -1;
+            let hasPixels = false;
             for (let i = 0; i < data.length; i += 4) {
                 const r = data[i], g = data[i + 1], b = data[i + 2], a = data[i + 3];
                 if (a < 128) continue;
+                hasPixels = true;
                 const max = Math.max(r, g, b), min = Math.min(r, g, b);
                 const lum = (max + min) / 510;
                 const sat = max === min ? 0 : (max - min) / (lum > 0.5 ? (510 - max - min) : (max + min));
@@ -595,10 +613,13 @@ PanelWindow {
                     bestR = r; bestG = g; bestB = b;
                 }
             }
+            // Blank/transparent cover: keep the previous accent instead of flashing white.
+            if (!hasPixels) return;
             if (bestScore > 0) {
                 const c = Qt.rgba(bestR / 255, bestG / 255, bestB / 255, 1.0);
                 Media.trackAccent = Qt.hsla(c.hslHue, Math.max(0.58, c.hslSaturation), Math.max(0.64, Math.min(0.76, c.hslLightness)), 1.0);
             } else {
+                // Genuinely monochrome cover: matte white is the intended accent.
                 Media.trackAccent = Theme.text;
             }
         }
