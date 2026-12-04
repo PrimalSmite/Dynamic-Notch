@@ -88,8 +88,7 @@ Do not rename or break these properties/signals — `Island.qml`, panels, and Li
 - `Clipboard`: `entries`, `count`, `lastKind`, `lastPreview`, `lastColorHex`, `copy`, `remove`, `wipe`, `suppressCopied(ms)`, signal `copied()`.
 - `SysInfo`: `cpu`, `mem`, `memUsedGb`, `memTotalGb`, `disk`, `cpuTemp`, `uptime`, `netDown`, `netUp`, `cpuHistory`, `topProcs`, `highLoadAlert`, `activeClients`.
 - `SysToggles`: `nightLight`, `keepAwake`, `gameMode`; `toggleNightLight`, `toggleKeepAwake`, `toggleGameMode`, `takeScreenshotRegion`, `takeScreenshotFull`; signals `modeToggled`, `screenshotTaken`.
-- `Gamepad`: `devices`, `count`, `connected`, signal `connectionChanged(name, connected)`.
-- `UsbDrives`: `devices`, `count`, `connected`, signal `driveChanged(name, connected)`.
+- `Devices`: `devices`, `count`, `connected`, `devicesOf(kind)`, `countOf(kind)`, `isConnected(kind)`, `typeInfo(kind)`, signal `deviceChanged(kind, name, connected, icon, id)` (configured declaratively in `DeviceTypes.qml`).
 - `Clock`: shared tick for all clock consumers.
 - `HyprConf`: `windowOpen`, `activeCategory`, `openWindow(category)`, `toggleWindow(category)`, `closeWindow()`; Hyprland options/monitors/keybinds sync.
 - `Auth`: **deferred/non-functional**. Do not depend on it.

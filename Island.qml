@@ -101,6 +101,8 @@ PanelWindow {
                 win.grabArmed = true;
                 focusGrab.active = false;
                 focusGrab.active = true;
+                if (win.mode === "panel") Qt.callLater(win.focusActivePanel);
+                else Qt.callLater(() => body.forceActiveFocus());
             }
         }
     }
@@ -276,7 +278,8 @@ PanelWindow {
         focusActivePanel();
     }
 
-    function focusActivePanel() {
+    function applyPanelFocus() {
+        if (win.mode !== "panel") return;
         if (panelLoader.item) {
             if (typeof panelLoader.item.focusInput === "function")
                 panelLoader.item.focusInput();
@@ -287,6 +290,11 @@ PanelWindow {
         } else {
             body.forceActiveFocus();
         }
+    }
+
+    function focusActivePanel() {
+        applyPanelFocus();
+        Qt.callLater(applyPanelFocus);
     }
 
     function handleRightClick(key) {
@@ -319,23 +327,24 @@ PanelWindow {
     property string lastSinkName: ""
     property string lastSinkIcon: "speaker"
     property bool lastMicMutedState: false
-    property string lastGamepadName: ""
-    property bool lastGamepadConnected: false
-    property string lastUsbName: ""
-    property bool lastUsbConnected: false
+    property string lastDeviceKind: ""
+    property string lastDeviceId: ""
+    property string lastDeviceName: ""
+    property string lastDeviceIcon: "usb"
+    property string lastDeviceOpenIcon: ""
+    property bool lastDeviceConnected: false
 
     function isInstantKind(kind) {
         return kind === "layout" || kind === "clipboard" || kind === "caps" || kind === "dnd"
             || kind === "mode" || kind === "screenshot" || kind === "timer_done"
             || kind === "rec_countdown" || kind === "rec_start" || kind === "rec_saved"
-            || kind === "mic" || kind === "sink" || kind === "submap" || kind === "gamepad"
-            || kind === "usb";
+            || kind === "mic" || kind === "sink" || kind === "submap" || kind === "device";
     }
 
     function _osdPriority(kind) {
         if (kind === "rec_countdown" || kind === "rec_start") return 5;
         if (kind === "timer_done" || kind === "rec_saved" || kind === "submap") return 4;
-        if (kind === "screenshot" || kind === "notif" || kind === "gamepad" || kind === "usb") return 3;
+        if (kind === "screenshot" || kind === "notif" || kind === "device") return 3;
         if (kind === "clipboard") return 1;
         return 2;
     }
@@ -350,14 +359,12 @@ PanelWindow {
         if (kind === "caps" && !IslandPrefs.liveCapsLock) return;
         if (kind === "track" && !IslandPrefs.liveTrackOsd) return;
         if (kind === "mode" && !IslandPrefs.liveModeOsd) return;
-        if (kind === "gamepad" && !IslandPrefs.liveGamepadOsd) return;
-        if (kind === "usb" && !IslandPrefs.liveUsbOsd) return;
         const wasOsd = (mode === "osd");
         if (wasOsd && osd !== "" && osd !== kind && _osdPriority(kind) < _osdPriority(osd)) {
             return;
         }
         if (wasOsd && lastOsd !== kind) {
-            const order = ["volume", "layout", "clipboard", "caps", "dnd", "mic", "sink", "mode", "gamepad", "usb", "submap", "track", "screenshot", "notif", "rec_saved", "timer_done", "rec_countdown", "rec_start"];
+            const order = ["volume", "layout", "clipboard", "caps", "dnd", "mic", "sink", "mode", "device", "submap", "track", "screenshot", "notif", "rec_saved", "timer_done", "rec_countdown", "rec_start"];
             const oldIdx = order.indexOf(lastOsd);
             const newIdx = order.indexOf(kind);
             osdSwitchDir = (newIdx >= oldIdx) ? 1 : -1;
@@ -377,8 +384,7 @@ PanelWindow {
                           : kind === "track" ? (win.trackPending ? 3000 : 2200)
                           : kind === "rec_start" ? 1200
                           : kind === "screenshot" ? 2600
-                          : kind === "gamepad" ? 2200
-                          : kind === "usb" ? 2200
+                          : kind === "device" ? ((win.lastDeviceConnected && win.lastDeviceOpenIcon !== "") ? 3200 : 2200)
                           : kind === "sink" ? 1400
                           : kind === "layout" ? Theme.layoutOsdMs
                           : (kind === "clipboard" || kind === "caps" || kind === "dnd" || kind === "mode" || kind === "mic" || kind === "submap") ? 1200
@@ -522,22 +528,18 @@ PanelWindow {
         }
     }
     Connections {
-        target: Gamepad
-        function onConnectionChanged(name, connected) {
+        target: Devices
+        function onDeviceChanged(kind, name, connected, icon, id) {
             if (!win.armed) return;
-            win.lastGamepadName = name || "Gamepad";
-            win.lastGamepadConnected = connected;
-            win.showOsd("gamepad");
-            notch.triggerImpulse(0, Theme.px(10), 0);
-        }
-    }
-    Connections {
-        target: UsbDrives
-        function onDriveChanged(name, connected) {
-            if (!win.armed) return;
-            win.lastUsbName = name || "USB Drive";
-            win.lastUsbConnected = connected;
-            win.showOsd("usb");
+            const info = Devices.typeInfo(kind);
+            if (info && info.prefKey && !IslandPrefs[info.prefKey]) return;
+            win.lastDeviceKind = kind;
+            win.lastDeviceId = id || "";
+            win.lastDeviceName = name || (info ? info.label : "Device");
+            win.lastDeviceIcon = icon || (info ? info.icon : "usb");
+            win.lastDeviceOpenIcon = (connected && info && info.openIcon) ? info.openIcon : "";
+            win.lastDeviceConnected = connected;
+            win.showOsd("device");
             notch.triggerImpulse(0, Theme.px(10), 0);
         }
     }
@@ -740,8 +742,7 @@ PanelWindow {
                                               : (win.lastOsd === "clipboard" && IslandPrefs.liveClipboardPreview && Clipboard.lastKind === "url") ? Theme.px(258)
                                               : (win.lastOsd === "clipboard" && IslandPrefs.liveClipboardPreview && Clipboard.lastPreview !== "") ? Theme.px(244)
                                               : win.lastOsd === "rec_saved" ? Theme.px(296)
-                                              : win.lastOsd === "gamepad" ? Theme.px(268)
-                                              : win.lastOsd === "usb" ? Theme.px(268)
+                                              : win.lastOsd === "device" ? ((win.lastDeviceConnected && win.lastDeviceOpenIcon !== "") ? Theme.px(296) : Theme.px(268))
                                               : win.lastOsd === "sink" ? Theme.px(244)
                                               : win.isInstantOsd ? win.instantOsdW
                                               : Theme.osdW)
@@ -779,8 +780,7 @@ PanelWindow {
             if (!_glowAllowed) return "transparent";
             if (win.mode === "osd" && win.lastOsd === "timer_done") return Theme.orange;
             if (win.mode === "osd" && win.lastOsd === "screenshot") return Theme.mint;
-            if (win.mode === "osd" && win.lastOsd === "gamepad") return win.lastGamepadConnected ? Theme.mint : Theme.red;
-            if (win.mode === "osd" && win.lastOsd === "usb") return win.lastUsbConnected ? Theme.mint : Theme.red;
+            if (win.mode === "osd" && win.lastOsd === "device") return win.lastDeviceConnected ? Theme.mint : Theme.red;
             if (Timers.running && Timers.mode === "timer" && Timers.remainSec <= 10) return Theme.orange;
             if (Recorder.recording || Recorder.counting) return Theme.red;
             if (LiveActivity.activeItems.indexOf("thermal") >= 0) return Theme.red;
@@ -836,6 +836,15 @@ PanelWindow {
             height: notch.bh
             clip: true
             focus: true
+
+            Connections {
+                target: body.Window.window
+                function onActiveChanged() {
+                    if (!target || !target.active) return;
+                    if (win.mode === "panel") Qt.callLater(win.focusActivePanel);
+                    else if (win.mode === "dashboard") Qt.callLater(() => body.forceActiveFocus());
+                }
+            }
 
             // Global hotkeys (Esc always collapses back into small Notch)
             Keys.onPressed: event => {
@@ -1749,8 +1758,7 @@ PanelWindow {
                      : (win.lastOsd === "clipboard" && IslandPrefs.liveClipboardPreview && Clipboard.lastKind === "url") ? Theme.px(258)
                      : (win.lastOsd === "clipboard" && IslandPrefs.liveClipboardPreview && Clipboard.lastPreview !== "") ? Theme.px(244)
                      : win.lastOsd === "rec_saved" ? Theme.px(296)
-                     : win.lastOsd === "gamepad" ? Theme.px(268)
-                     : win.lastOsd === "usb" ? Theme.px(268)
+                     : win.lastOsd === "device" ? ((win.lastDeviceConnected && win.lastDeviceOpenIcon !== "") ? Theme.px(296) : Theme.px(268))
                      : win.lastOsd === "sink" ? Theme.px(244)
                      : win.isInstantOsd ? win.instantOsdW
                      : Theme.osdW
@@ -2941,33 +2949,33 @@ PanelWindow {
                     }
                 }
 
-                // gamepad — instant feedback when a controller connects or disconnects
+                // device — instant feedback when a pluggable device connects or disconnects
                 OsdSlot {
-                    id: gamepadOsdSlot
-                    kind: "gamepad"
+                    id: deviceOsdSlot
+                    kind: "device"
 
                     Row {
                         anchors.centerIn: parent
                         spacing: Theme.px(8)
 
                         Icon {
-                            id: gamepadOsdIcon
+                            id: deviceOsdIcon
                             anchors.verticalCenter: parent.verticalCenter
-                            name: "sports_esports"
+                            name: win.lastDeviceIcon || "usb"
                             size: Theme.px(15)
-                            color: win.lastGamepadConnected ? Theme.mint : Theme.red
+                            color: win.lastDeviceConnected ? Theme.mint : Theme.red
 
                             Connections {
-                                target: Gamepad
-                                function onConnectionChanged() { if (gamepadOsdSlot.active && win.mode === "osd") gamepadOsdPop.restart(); }
+                                target: Devices
+                                function onDeviceChanged() { if (deviceOsdSlot.active && win.mode === "osd") deviceOsdPop.restart(); }
                             }
                             Connections {
-                                target: gamepadOsdSlot
-                                function onActiveChanged() { if (gamepadOsdSlot.active) gamepadOsdPop.restart(); }
+                                target: deviceOsdSlot
+                                function onActiveChanged() { if (deviceOsdSlot.active) deviceOsdPop.restart(); }
                             }
                             SpringAnimation {
-                                id: gamepadOsdPop
-                                target: gamepadOsdIcon
+                                id: deviceOsdPop
+                                target: deviceOsdIcon
                                 property: "scale"
                                 from: 0.72
                                 to: 1.0
@@ -2980,7 +2988,7 @@ PanelWindow {
                             anchors.verticalCenter: parent.verticalCenter
                             width: Math.min(implicitWidth, Theme.px(138))
                             elide: Text.ElideRight
-                            text: win.lastGamepadName || "Gamepad"
+                            text: win.lastDeviceName || "Device"
                             color: Theme.text
                             font.family: Theme.fontFamily
                             font.pixelSize: Theme.px(13)
@@ -2989,83 +2997,46 @@ PanelWindow {
                         Rectangle {
                             anchors.verticalCenter: parent.verticalCenter
                             height: Theme.px(20)
-                            width: gamepadStatusLbl.implicitWidth + Theme.px(12)
+                            width: deviceStatusLbl.implicitWidth + Theme.px(12)
                             radius: height / 2
-                            color: win.lastGamepadConnected ? Qt.rgba(0.37, 0.92, 0.83, 0.16) : Qt.rgba(1, 0.27, 0.23, 0.16)
+                            color: win.lastDeviceConnected ? Qt.rgba(0.37, 0.92, 0.83, 0.16) : Qt.rgba(1, 0.27, 0.23, 0.16)
 
                             Text {
-                                id: gamepadStatusLbl
+                                id: deviceStatusLbl
                                 anchors.centerIn: parent
-                                text: win.lastGamepadConnected ? "Connected" : "Disconnected"
-                                color: win.lastGamepadConnected ? Theme.mint : Theme.red
+                                text: win.lastDeviceConnected ? "Connected" : "Disconnected"
+                                color: win.lastDeviceConnected ? Theme.mint : Theme.red
                                 font.family: Theme.fontFamily
                                 font.pixelSize: Theme.px(11)
                                 font.weight: Font.Bold
                             }
-                        }
-                    }
-                }
-
-                // usb — instant feedback when a USB flash drive is connected or removed
-                OsdSlot {
-                    id: usbOsdSlot
-                    kind: "usb"
-
-                    Row {
-                        anchors.centerIn: parent
-                        spacing: Theme.px(8)
-
-                        Icon {
-                            id: usbOsdIcon
-                            anchors.verticalCenter: parent.verticalCenter
-                            name: "usb"
-                            size: Theme.px(15)
-                            color: win.lastUsbConnected ? Theme.mint : Theme.red
-
-                            Connections {
-                                target: UsbDrives
-                                function onDriveChanged() { if (usbOsdSlot.active && win.mode === "osd") usbOsdPop.restart(); }
-                            }
-                            Connections {
-                                target: usbOsdSlot
-                                function onActiveChanged() { if (usbOsdSlot.active) usbOsdPop.restart(); }
-                            }
-                            SpringAnimation {
-                                id: usbOsdPop
-                                target: usbOsdIcon
-                                property: "scale"
-                                from: 0.72
-                                to: 1.0
-                                spring: Theme.springK
-                                damping: Theme.springDamp
-                                epsilon: 0.01
-                            }
-                        }
-                        Text {
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: Math.min(implicitWidth, Theme.px(138))
-                            elide: Text.ElideRight
-                            text: win.lastUsbName || "USB Drive"
-                            color: Theme.text
-                            font.family: Theme.fontFamily
-                            font.pixelSize: Theme.px(13)
-                            font.weight: Font.DemiBold
                         }
                         Rectangle {
+                            visible: win.lastDeviceConnected && win.lastDeviceOpenIcon !== ""
                             anchors.verticalCenter: parent.verticalCenter
-                            height: Theme.px(20)
-                            width: usbStatusLbl.implicitWidth + Theme.px(12)
+                            height: Theme.px(22)
+                            width: height
                             radius: height / 2
-                            color: win.lastUsbConnected ? Qt.rgba(0.37, 0.92, 0.83, 0.16) : Qt.rgba(1, 0.27, 0.23, 0.16)
+                            color: deviceOpenMa.containsMouse ? Qt.rgba(1, 1, 1, 0.22) : Qt.rgba(1, 1, 1, 0.12)
+                            scale: deviceOpenMa.pressed ? 0.90 : 1.0
+                            Behavior on scale { Spring { epsilon: 0.01 } }
 
-                            Text {
-                                id: usbStatusLbl
+                            Icon {
                                 anchors.centerIn: parent
-                                text: win.lastUsbConnected ? "Connected" : "Disconnected"
-                                color: win.lastUsbConnected ? Theme.mint : Theme.red
-                                font.family: Theme.fontFamily
-                                font.pixelSize: Theme.px(11)
-                                font.weight: Font.Bold
+                                name: win.lastDeviceOpenIcon || "folder_open"
+                                size: Theme.px(13)
+                                color: Theme.text
+                            }
+                            MouseArea {
+                                id: deviceOpenMa
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: mouse => {
+                                    mouse.accepted = true;
+                                    Devices.openDevice(win.lastDeviceKind, win.lastDeviceId);
+                                    win.osd = "";
+                                }
                             }
                         }
                     }
@@ -3319,7 +3290,7 @@ PanelWindow {
                             onLoaded: {
                                 if (item.host !== undefined) item.host = win;
                                 if (item.width !== undefined) item.width = Qt.binding(() => panelLoader.width);
-                                win.focusActivePanel();
+                                if (win.mode === "panel") win.focusActivePanel();
                             }
                         }
                     }

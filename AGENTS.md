@@ -29,7 +29,8 @@ This file gives AI coding agents and developers the context needed to work on **
 │   ├── Calculator.qml          # Engineering math engine (trig, logs, factorials, history)
 │   ├── Clipboard.qml           # cliphist watcher/history + thumbnail cache trigger
 │   ├── Clock.qml               # Shared clock tick (one timer for all consumers)
-│   ├── Gamepad.qml             # udev gamepad connect/disconnect tracking (zero idle CPU)
+│   ├── Devices.qml             # Unified udev hotplug device tracker (zero idle CPU)
+│   ├── DeviceTypes.qml         # Declarative pluggable device type registry (gamepad, usb, ...)
 │   ├── HyprConf.qml            # Hyprland options, monitors, keybinds, persistence/sync to Lua config
 │   ├── IslandIpc.qml           # IpcHandler { target: "island" } for keybinds and external scripts
 │   ├── IslandPrefs.qml         # Persistent preferences (XDG config)
@@ -43,7 +44,6 @@ This file gives AI coding agents and developers the context needed to work on **
 │   ├── SysToggles.qml          # Night Light, Keep Awake, Game Mode, screenshots
 │   ├── Theme.qml               # Design tokens: px(), fonts, spring constants, colors
 │   ├── Timers.qml              # Countdown timer + stopwatch with laps
-│   ├── UsbDrives.qml           # udev USB storage connect/disconnect tracking (zero idle CPU)
 │   ├── Wallpapers.qml          # XDG-aware wallpaper scanner, selection, awww/swww/hyprpaper apply
 │   └── Weather.qml             # Open-Meteo forecast, geocoding, IP geolocation, cache
 ├── components/                 # 18 shared QML components (import qs.components)
