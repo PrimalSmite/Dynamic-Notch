@@ -148,7 +148,7 @@ Item {
             Behavior on scale { Spring { epsilon: 0.01 } }
 
             readonly property color _hoverTint: root.activeKind === "media" ? Media.trackAccent
-                                              : (root.activeKind === "recorder" || root.activeKind === "thermal" || root.activeKind === "muted") ? Theme.red
+                                              : (root.activeKind === "recorder" || root.activeKind === "thermal" || root.activeKind === "muted" || (root.activeKind === "mic" && Audio.micMuted)) ? Theme.red
                                               : (root.activeKind === "timer" || root.activeKind === "mic") ? Theme.orange
                                               : Theme.text
 

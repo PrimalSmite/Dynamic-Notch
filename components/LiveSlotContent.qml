@@ -102,34 +102,88 @@ Row {
     Component {
         id: micComp
         Row {
-            spacing: Theme.px(4)
+            id: micRow
+            spacing: Theme.px(5)
 
-            Rectangle {
-                visible: (root.part === "left" || root.part === "compact") && !Audio.micMuted && Audio.micInUse
-                anchors.verticalCenter: parent.verticalCenter
-                width: Theme.px(5)
-                height: width
-                radius: width / 2
-                color: Theme.orange
+            readonly property bool muted: Audio.micMuted
+            readonly property bool inUse: Audio.micInUse
+            readonly property color tintColor: muted ? Theme.red : Theme.orange
+
+            // Spring pop when mute state changes
+            Connections {
+                target: Audio
+                function onMicMuteToggled() {
+                    micCapsulePop.restart();
+                }
+            }
+            SpringAnimation {
+                id: micCapsulePop
+                target: micRow
+                property: "scale"
+                from: 0.82
+                to: 1.0
+                spring: Theme.springK
+                damping: Theme.springDamp
+                epsilon: 0.01
             }
 
-            Icon {
+            // Left / Compact: tinted circular capsule with icon + optional active-call corner dot
+            Item {
                 visible: root.part === "left" || root.part === "compact"
                 anchors.verticalCenter: parent.verticalCenter
-                name: Audio.micMuted ? "mic_off" : "mic"
-                size: Theme.px(13)
-                color: Audio.micMuted ? Theme.red : Theme.orange
+                width: Theme.px(20)
+                height: Theme.px(20)
+
+                Rectangle {
+                    anchors.fill: parent
+                    radius: width / 2
+                    color: micRow.muted ? Qt.rgba(1.0, 0.27, 0.23, 0.18) : Qt.rgba(1.0, 0.62, 0.04, 0.18)
+                    border.width: Theme.px(1)
+                    border.color: micRow.muted ? Qt.rgba(1.0, 0.27, 0.23, 0.34) : Qt.rgba(1.0, 0.62, 0.04, 0.34)
+                }
+
+                Icon {
+                    anchors.centerIn: parent
+                    name: micRow.muted ? "mic_off" : "mic"
+                    size: Theme.px(12)
+                    color: micRow.tintColor
+                }
+
+                // Corner dot when an app is actively listening while muted (or live)
+                Rectangle {
+                    visible: micRow.inUse
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.rightMargin: -Theme.px(1)
+                    anchors.topMargin: -Theme.px(1)
+                    width: Theme.px(5)
+                    height: Theme.px(5)
+                    radius: width / 2
+                    color: Theme.orange
+                    border.width: Theme.px(1)
+                    border.color: "#000000"
+                }
             }
 
-            Text {
+            // Right (split mode): compact status pill
+            Rectangle {
                 visible: root.part === "right"
                 anchors.verticalCenter: parent.verticalCenter
-                text: Audio.micMuted ? "MUTED" : "MIC"
-                color: Audio.micMuted ? Theme.red : Theme.orange
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.px(10)
-                font.weight: Font.Bold
-                font.letterSpacing: Theme.px(0.4)
+                height: Theme.px(18)
+                width: micStatusLbl.implicitWidth + Theme.px(10)
+                radius: height / 2
+                color: micRow.muted ? Qt.rgba(1.0, 0.27, 0.23, 0.16) : Qt.rgba(1.0, 0.62, 0.04, 0.16)
+
+                Text {
+                    id: micStatusLbl
+                    anchors.centerIn: parent
+                    text: micRow.muted ? "MUTED" : "LIVE"
+                    color: micRow.tintColor
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.px(9.5)
+                    font.weight: Font.Bold
+                    font.letterSpacing: Theme.px(0.5)
+                }
             }
         }
     }

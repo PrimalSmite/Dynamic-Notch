@@ -41,6 +41,7 @@ Singleton {
     property bool liveModeOsd: true
     property bool liveGamepadOsd: true
     property bool liveUsbOsd: true
+    property bool liveCpuProfileOsd: true
     property bool liveAmbientGlow: true
     property bool ambientGlowFull: true
     property int recCountdown: 3   // 0 | 3 | 5 | 10 seconds before recording starts
@@ -53,7 +54,7 @@ Singleton {
         "hideInGames", "showOsdInGames", "liveWingsEnabled", "liveMediaEnabled",
         "liveMediaShowTitle", "liveRecorder", "liveClipboardPulse", "liveClipboardPreview", "liveMicPrivacy",
         "liveThermalAlert", "liveSystemModes", "liveAudioMuted", "liveCapsLock",
-        "liveTrackOsd", "liveModeOsd", "liveGamepadOsd", "liveUsbOsd", "liveAmbientGlow", "ambientGlowFull"
+        "liveTrackOsd", "liveModeOsd", "liveGamepadOsd", "liveUsbOsd", "liveCpuProfileOsd", "liveAmbientGlow", "ambientGlowFull"
     ]
 
     Process {
@@ -110,6 +111,7 @@ Singleton {
                 if (data.liveModeOsd !== undefined) root.liveModeOsd = !!data.liveModeOsd;
                 if (data.liveGamepadOsd !== undefined) root.liveGamepadOsd = !!data.liveGamepadOsd;
                 if (data.liveUsbOsd !== undefined) root.liveUsbOsd = !!data.liveUsbOsd;
+                if (data.liveCpuProfileOsd !== undefined) root.liveCpuProfileOsd = !!data.liveCpuProfileOsd;
                 if (data.liveAmbientGlow !== undefined) root.liveAmbientGlow = !!data.liveAmbientGlow;
                 if (data.ambientGlowFull !== undefined) root.ambientGlowFull = !!data.ambientGlowFull;
                 if (typeof data.recCountdown === "number" && [0, 3, 5, 10].indexOf(data.recCountdown) !== -1)
@@ -150,6 +152,7 @@ Singleton {
             liveModeOsd: root.liveModeOsd,
             liveGamepadOsd: root.liveGamepadOsd,
             liveUsbOsd: root.liveUsbOsd,
+            liveCpuProfileOsd: root.liveCpuProfileOsd,
             liveAmbientGlow: root.liveAmbientGlow,
             ambientGlowFull: root.ambientGlowFull,
             recCountdown: root.recCountdown
@@ -273,6 +276,7 @@ Singleton {
         root.liveModeOsd = true;
         root.liveGamepadOsd = true;
         root.liveUsbOsd = true;
+        root.liveCpuProfileOsd = true;
         root.liveAmbientGlow = true;
         root.ambientGlowFull = true;
         root.recCountdown = 3;

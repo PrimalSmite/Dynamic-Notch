@@ -996,7 +996,8 @@ Item {
                                 { key: "liveTrackOsd",       name: "Track Change OSD", icon: "queue_music" },
                                 { key: "liveModeOsd",        name: "System Mode OSD",  icon: "tune" },
                                 { key: "liveGamepadOsd",     name: "Gamepad OSD",      icon: "sports_esports" },
-                                { key: "liveUsbOsd",         name: "USB Drive OSD",    icon: "usb" }
+                                { key: "liveUsbOsd",         name: "USB Drive OSD",    icon: "usb" },
+                                { key: "liveCpuProfileOsd",  name: "CPU Profile OSD",  icon: "bolt" }
                             ]
 
                             Rectangle {
@@ -1046,11 +1047,20 @@ Item {
         }
 
         // ── Tab 1: Controls & Audio ──
-        Column {
+        Flickable {
             id: tabControls
             visible: root.activeTab === 1
             width: parent.width
-            spacing: Theme.px(8)
+            height: Theme.px(322)
+            clip: true
+            contentWidth: width
+            contentHeight: tabControlsCol.implicitHeight
+            boundsBehavior: Flickable.StopAtBounds
+
+            Column {
+                id: tabControlsCol
+                width: parent.width
+                spacing: Theme.px(8)
 
             // Card 1: Audio Output & Mic
             Rectangle {
@@ -1487,6 +1497,71 @@ Item {
                         }
                     }
                 }
+            }
+
+            // Card 4: CPU Power Profile (3-state segmented selector)
+            Rectangle {
+                visible: CpuProfile.available
+                width: parent.width
+                height: Theme.px(36)
+                radius: Theme.px(11)
+                color: Theme.card
+
+                Row {
+                    anchors.fill: parent
+                    anchors.margins: Theme.px(4)
+                    spacing: Theme.px(4)
+
+                    Repeater {
+                        model: CpuProfile.hasPerformance ? [
+                            { key: "power-saver", label: "Saver",    icon: "eco" },
+                            { key: "balanced",    label: "Balanced", icon: "balance" },
+                            { key: "performance", label: "Perf",     icon: "bolt" }
+                        ] : [
+                            { key: "power-saver", label: "Saver",    icon: "eco" },
+                            { key: "balanced",    label: "Balanced", icon: "balance" }
+                        ]
+
+                        Rectangle {
+                            id: cpuSegBtn
+                            required property var modelData
+                            readonly property bool active: CpuProfile.profileKey === modelData.key
+                            width: (parent.width - (CpuProfile.hasPerformance ? Theme.px(8) : Theme.px(4))) / (CpuProfile.hasPerformance ? 3 : 2)
+                            height: parent.height
+                            radius: Theme.px(8)
+                            color: active ? Theme.controlFill : (cpuSegMa.containsMouse ? Theme.cardHover : "transparent")
+
+                            Row {
+                                anchors.centerIn: parent
+                                spacing: Theme.px(5)
+
+                                Icon {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    name: cpuSegBtn.modelData.icon
+                                    size: Theme.px(13)
+                                    color: cpuSegBtn.active ? Theme.textOnAccent : CpuProfile.colorForKey(cpuSegBtn.modelData.key)
+                                }
+                                Text {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: cpuSegBtn.modelData.label
+                                    color: cpuSegBtn.active ? Theme.textOnAccent : Theme.text
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: Theme.px(11)
+                                    font.weight: cpuSegBtn.active ? Font.Bold : Font.Medium
+                                }
+                            }
+
+                            MouseArea {
+                                id: cpuSegMa
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: CpuProfile.setProfile(cpuSegBtn.modelData.key)
+                            }
+                        }
+                    }
+                }
+            }
             }
         }
 

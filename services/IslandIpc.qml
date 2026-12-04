@@ -67,5 +67,7 @@ Singleton {
         }
         function settingsApp() { HyprConf.toggleWindow("island"); }
         function openSettingsCategory(cat: string) { HyprConf.openWindow(cat || "island"); }
+        function cycleCpuProfile() { CpuProfile.cycleProfile(1); }
+        function setCpuProfile(profile: string) { CpuProfile.setProfile(profile); }
     }
 }

@@ -333,12 +333,17 @@ PanelWindow {
     property string lastDeviceIcon: "usb"
     property string lastDeviceOpenIcon: ""
     property bool lastDeviceConnected: false
+    property string lastCpuProfileKey: "balanced"
+    property string lastCpuProfileLabel: "Balanced"
+    property string lastCpuProfileIcon: "balance"
+    property int lastCpuProfileTier: 1
 
     function isInstantKind(kind) {
         return kind === "layout" || kind === "clipboard" || kind === "caps" || kind === "dnd"
             || kind === "mode" || kind === "screenshot" || kind === "timer_done"
             || kind === "rec_countdown" || kind === "rec_start" || kind === "rec_saved"
-            || kind === "mic" || kind === "sink" || kind === "submap" || kind === "device";
+            || kind === "mic" || kind === "sink" || kind === "submap" || kind === "device"
+            || kind === "cpu_profile";
     }
 
     function _osdPriority(kind) {
@@ -359,12 +364,13 @@ PanelWindow {
         if (kind === "caps" && !IslandPrefs.liveCapsLock) return;
         if (kind === "track" && !IslandPrefs.liveTrackOsd) return;
         if (kind === "mode" && !IslandPrefs.liveModeOsd) return;
+        if (kind === "cpu_profile" && !IslandPrefs.liveCpuProfileOsd) return;
         const wasOsd = (mode === "osd");
         if (wasOsd && osd !== "" && osd !== kind && _osdPriority(kind) < _osdPriority(osd)) {
             return;
         }
         if (wasOsd && lastOsd !== kind) {
-            const order = ["volume", "layout", "clipboard", "caps", "dnd", "mic", "sink", "mode", "device", "submap", "track", "screenshot", "notif", "rec_saved", "timer_done", "rec_countdown", "rec_start"];
+            const order = ["volume", "layout", "clipboard", "caps", "dnd", "mic", "sink", "mode", "cpu_profile", "device", "submap", "track", "screenshot", "notif", "rec_saved", "timer_done", "rec_countdown", "rec_start"];
             const oldIdx = order.indexOf(lastOsd);
             const newIdx = order.indexOf(kind);
             osdSwitchDir = (newIdx >= oldIdx) ? 1 : -1;
@@ -385,6 +391,7 @@ PanelWindow {
                           : kind === "rec_start" ? 1200
                           : kind === "screenshot" ? 2600
                           : kind === "device" ? ((win.lastDeviceConnected && win.lastDeviceOpenIcon !== "") ? 3200 : 2200)
+                          : kind === "cpu_profile" ? 1500
                           : kind === "sink" ? 1400
                           : kind === "layout" ? Theme.layoutOsdMs
                           : (kind === "clipboard" || kind === "caps" || kind === "dnd" || kind === "mode" || kind === "mic" || kind === "submap") ? 1200
@@ -541,6 +548,18 @@ PanelWindow {
             win.lastDeviceConnected = connected;
             win.showOsd("device");
             notch.triggerImpulse(0, Theme.px(10), 0);
+        }
+    }
+    Connections {
+        target: CpuProfile
+        function onProfileSwitched(key, label, icon, tier) {
+            if (!win.armed) return;
+            win.lastCpuProfileKey = key;
+            win.lastCpuProfileLabel = label;
+            win.lastCpuProfileIcon = icon;
+            win.lastCpuProfileTier = tier;
+            win.showOsd("cpu_profile");
+            notch.triggerImpulse(0, Theme.px(8), 0);
         }
     }
     Connections {
@@ -743,6 +762,7 @@ PanelWindow {
                                               : (win.lastOsd === "clipboard" && IslandPrefs.liveClipboardPreview && Clipboard.lastPreview !== "") ? Theme.px(244)
                                               : win.lastOsd === "rec_saved" ? Theme.px(296)
                                               : win.lastOsd === "device" ? ((win.lastDeviceConnected && win.lastDeviceOpenIcon !== "") ? Theme.px(296) : Theme.px(268))
+                                              : win.lastOsd === "cpu_profile" ? Theme.px(252)
                                               : win.lastOsd === "sink" ? Theme.px(244)
                                               : win.isInstantOsd ? win.instantOsdW
                                               : Theme.osdW)
@@ -781,6 +801,7 @@ PanelWindow {
             if (win.mode === "osd" && win.lastOsd === "timer_done") return Theme.orange;
             if (win.mode === "osd" && win.lastOsd === "screenshot") return Theme.mint;
             if (win.mode === "osd" && win.lastOsd === "device") return win.lastDeviceConnected ? Theme.mint : Theme.red;
+            if (win.mode === "osd" && win.lastOsd === "cpu_profile") return CpuProfile.colorForKey(win.lastCpuProfileKey);
             if (Timers.running && Timers.mode === "timer" && Timers.remainSec <= 10) return Theme.orange;
             if (Recorder.recording || Recorder.counting) return Theme.red;
             if (LiveActivity.activeItems.indexOf("thermal") >= 0) return Theme.red;
@@ -952,6 +973,8 @@ PanelWindow {
                             win.openPanel("launcher");
                         } else if (win.mode === "dashboard") {
                             win.collapse();
+                        } else if (win.mode === "osd" && win.lastOsd === "cpu_profile") {
+                            win.openPanel("sysmon");
                         } else if (win.mode === "osd") {
                             win.osd = "";
                         }
@@ -960,6 +983,7 @@ PanelWindow {
                     if (win.mode === "osd" && (win.lastOsd === "notif" || win.lastOsd === "dnd")) win.openPanel("notifications");
                     else if (win.mode === "osd" && (win.lastOsd === "clipboard" || win.lastOsd === "screenshot")) win.openPanel("clipboard");
                     else if (win.mode === "osd" && (win.lastOsd === "caps" || win.lastOsd === "mode")) win.openPanel("settings");
+                    else if (win.mode === "osd" && win.lastOsd === "cpu_profile") CpuProfile.cycleProfile(1);
                     else if (win.mode === "osd" && win.lastOsd === "track") win.openPanel("media");
                     else if (win.mode === "osd" && win.lastOsd === "timer_done") win.openPanel("timer");
                     else if (win.mode === "osd" && win.lastOsd === "rec_countdown") Recorder.stop();
@@ -1759,6 +1783,7 @@ PanelWindow {
                      : (win.lastOsd === "clipboard" && IslandPrefs.liveClipboardPreview && Clipboard.lastPreview !== "") ? Theme.px(244)
                      : win.lastOsd === "rec_saved" ? Theme.px(296)
                      : win.lastOsd === "device" ? ((win.lastDeviceConnected && win.lastDeviceOpenIcon !== "") ? Theme.px(296) : Theme.px(268))
+                     : win.lastOsd === "cpu_profile" ? Theme.px(252)
                      : win.lastOsd === "sink" ? Theme.px(244)
                      : win.isInstantOsd ? win.instantOsdW
                      : Theme.osdW
@@ -2945,6 +2970,68 @@ PanelWindow {
                             font.family: Theme.fontFamily
                             font.pixelSize: Theme.px(13)
                             font.weight: Font.DemiBold
+                        }
+                    }
+                }
+
+                // cpu_profile — instant feedback on CPU power profile switch
+                OsdSlot {
+                    id: cpuProfileOsdSlot
+                    kind: "cpu_profile"
+
+                    Row {
+                        anchors.centerIn: parent
+                        spacing: Theme.px(8)
+
+                        readonly property color profColor: CpuProfile.colorForKey(win.lastCpuProfileKey)
+
+                        Icon {
+                            id: cpuProfOsdIcon
+                            anchors.verticalCenter: parent.verticalCenter
+                            name: win.lastCpuProfileIcon || "balance"
+                            size: Theme.px(15)
+                            color: parent.profColor
+
+                            Connections {
+                                target: CpuProfile
+                                function onProfileSwitched() { if (cpuProfileOsdSlot.active && win.mode === "osd") cpuProfOsdPop.restart(); }
+                            }
+                            SpringAnimation {
+                                id: cpuProfOsdPop
+                                target: cpuProfOsdIcon
+                                property: "scale"
+                                from: 0.72
+                                to: 1.0
+                                spring: Theme.springK
+                                damping: Theme.springDamp
+                                epsilon: 0.01
+                            }
+                        }
+
+                        RollingLabel {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: win.lastCpuProfileLabel || "Balanced"
+                            color: Theme.text
+                            pixelSize: Theme.px(13)
+                            fontWeight: Font.DemiBold
+                            slotActive: cpuProfileOsdSlot.active
+                            topEnterText: "Performance"
+                        }
+
+                        Row {
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: Theme.px(3)
+
+                            Repeater {
+                                model: 3
+                                Rectangle {
+                                    required property int index
+                                    width: Theme.px(10)
+                                    height: Theme.px(3)
+                                    radius: height / 2
+                                    color: index <= win.lastCpuProfileTier ? CpuProfile.colorForKey(win.lastCpuProfileKey) : Theme.track
+                                }
+                            }
                         }
                     }
                 }

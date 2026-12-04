@@ -1084,6 +1084,7 @@ FloatingWindow {
  { key: "liveModeOsd", name: "System Mode OSD" },
  { key: "liveGamepadOsd", name: "Gamepad OSD" },
  { key: "liveUsbOsd", name: "USB Drive OSD" },
+ { key: "liveCpuProfileOsd", name: "CPU Profile OSD" },
  { key: "liveAmbientGlow", name: "Ambient Rim Glow" }
  ]
  Column {
