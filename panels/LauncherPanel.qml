@@ -14,11 +14,32 @@ FocusScope {
     property int selectedIndex: 0
     property bool showHistory: false
     property int historyIndex: 0
+    property bool filesOnly: false
 
     implicitWidth: Theme.px(410)
     implicitHeight: col.implicitHeight
 
     readonly property var calcResult: Calculator.evaluate(root.query)
+    readonly property string _trimmedQuery: root.query.trim()
+    readonly property bool hasExtPattern: /^\*\.[a-zA-Z0-9_.-]+$/.test(_trimmedQuery)
+    readonly property bool hasFilePrefix: /^f\s+/i.test(_trimmedQuery) || _trimmedQuery.indexOf("/") === 0 || hasExtPattern
+    readonly property bool isFileMode: filesOnly || hasFilePrefix
+    readonly property string effectiveFileQuery: {
+        if (/^f\s+/i.test(_trimmedQuery)) return _trimmedQuery.replace(/^f\s+/i, "").trim();
+        if (_trimmedQuery.indexOf("/") === 0) return _trimmedQuery.slice(1).trim();
+        return _trimmedQuery;
+    }
+    readonly property bool fileSearchActive: !showHistory && !calcResult.valid && (
+        hasExtPattern || effectiveFileQuery.length >= (isFileMode ? 1 : 2)
+    )
+
+    function _syncFileSearch() {
+        if (root.fileSearchActive) {
+            FileSearch.search(root.effectiveFileQuery, root.isFileMode ? 25 : 10);
+        } else {
+            FileSearch.clear();
+        }
+    }
 
     function focusInput() {
         searchInput.forceActiveFocus();
@@ -31,9 +52,13 @@ FocusScope {
             selectedIndex = 0;
             historyIndex = 0;
             showHistory = false;
+            filesOnly = false;
+            FileSearch.clear();
             list.positionViewAtBeginning();
             searchInput.forceActiveFocus();
             focusTimer.restart();
+        } else {
+            FileSearch.clear();
         }
     }
 
@@ -100,7 +125,53 @@ FocusScope {
         return res;
     }
 
-    function triggerPrimaryAction() {
+    readonly property var items: {
+        const res = [];
+        if (!root.isFileMode) {
+            const apps = root.filtered;
+            for (let i = 0; i < apps.length; i++) {
+                res.push({ kind: "app", entry: apps[i] });
+            }
+        }
+        if (root.fileSearchActive) {
+            const files = FileSearch.results;
+            if (!root.isFileMode && (files.length > 0 || FileSearch.searching)) {
+                res.push({ kind: "header", title: "FILES", loading: FileSearch.searching });
+            }
+            for (let i = 0; i < files.length; i++) {
+                res.push({ kind: "file", file: files[i] });
+            }
+        }
+        return res;
+    }
+
+    function firstSelectableIndex() {
+        for (let i = 0; i < root.items.length; i++) {
+            if (root.items[i].kind !== "header") return i;
+        }
+        return -1;
+    }
+
+    function moveSelection(delta) {
+        const len = root.items.length;
+        if (len === 0) return;
+        const minIdx = root.calcResult.valid ? -1 : 0;
+        let next = root.selectedIndex + delta;
+        if (next < minIdx) next = minIdx;
+        if (next >= len) next = len - 1;
+        while (next >= 0 && next < len && root.items[next].kind === "header") {
+            next += delta > 0 ? 1 : -1;
+        }
+        if (next >= len) return;
+        if (next < 0) {
+            if (root.calcResult.valid) root.selectedIndex = -1;
+            return;
+        }
+        root.selectedIndex = next;
+        list.positionViewAtIndex(root.selectedIndex, ListView.Contain);
+    }
+
+    function triggerPrimaryAction(openFolder) {
         // If history is open and there is no active calculation — copy the selected history item
         if (root.showHistory && !root.calcResult.valid && Calculator.history.length > 0) {
             const hIdx = Math.max(0, Math.min(Calculator.history.length - 1, root.historyIndex));
@@ -109,13 +180,24 @@ FocusScope {
             return;
         }
         // If a math expression is active (and user has not navigated down to the app list)
-        if (root.calcResult.valid && (root.filtered.length === 0 || root.selectedIndex === -1)) {
+        if (root.calcResult.valid && (root.items.length === 0 || root.selectedIndex === -1)) {
             Calculator.recordAndCopy(root.calcResult.expr, root.calcResult.formatted);
             return;
         }
-        if (root.filtered.length === 0) return;
-        const idx = Math.max(0, Math.min(root.filtered.length - 1, root.selectedIndex));
-        Apps.launch(root.filtered[idx]);
+        if (root.items.length === 0) return;
+        let idx = Math.max(0, Math.min(root.items.length - 1, root.selectedIndex));
+        if (root.items[idx].kind === "header") {
+            idx = firstSelectableIndex();
+            if (idx < 0) return;
+        }
+        const selected = root.items[idx];
+        if (selected.kind === "file") {
+            if (openFolder) FileSearch.openFolder(selected.file);
+            else FileSearch.open(selected.file.path);
+            if (root.host) root.host.collapse();
+            return;
+        }
+        Apps.launch(selected.entry);
         if (root.host) root.host.collapse();
     }
 
@@ -134,9 +216,11 @@ FocusScope {
                 anchors.left: parent.left
                 anchors.leftMargin: Theme.px(6)
                 anchors.verticalCenter: parent.verticalCenter
-                name: (root.calcResult.valid || root.showHistory) ? "calculate" : "search"
+                name: (root.calcResult.valid || root.showHistory) ? "calculate"
+                    : (root.isFileMode ? "folder_open" : "search")
                 size: Theme.px(17)
-                color: (root.calcResult.valid || root.showHistory) ? Theme.orange : Theme.text2
+                color: (root.calcResult.valid || root.showHistory) ? Theme.orange
+                     : (root.isFileMode ? Theme.blue : Theme.text2)
                 Behavior on color { ColorAnimation { duration: 140 } }
             }
 
@@ -159,15 +243,25 @@ FocusScope {
                     // When an expression is calculated, default focus is on the calculator card (-1)
                     const ev = Calculator.evaluate(text);
                     root.selectedIndex = ev.valid ? -1 : 0;
+                    root._syncFileSearch();
                     list.positionViewAtBeginning();
                 }
-                Keys.onReturnPressed: root.triggerPrimaryAction()
-                Keys.onEnterPressed: root.triggerPrimaryAction()
+                Keys.onReturnPressed: event => root.triggerPrimaryAction((event.modifiers & Qt.ControlModifier) !== 0)
+                Keys.onEnterPressed: event => root.triggerPrimaryAction((event.modifiers & Qt.ControlModifier) !== 0)
                 Keys.onPressed: event => {
                     const ctrlOrAlt = (event.modifiers & (Qt.ControlModifier | Qt.AltModifier)) !== 0;
                     if (ctrlOrAlt && event.key === Qt.Key_H) {
                         root.showHistory = !root.showHistory;
                         root.historyIndex = 0;
+                        root._syncFileSearch();
+                        event.accepted = true;
+                        return;
+                    }
+                    if ((event.modifiers & Qt.ControlModifier) !== 0 && event.key === Qt.Key_F) {
+                        root.filesOnly = !root.filesOnly;
+                        root.showHistory = false;
+                        root.selectedIndex = 0;
+                        root._syncFileSearch();
                         event.accepted = true;
                         return;
                     }
@@ -178,11 +272,7 @@ FocusScope {
                         historyList.positionViewAtIndex(root.historyIndex, ListView.Contain);
                         return;
                     }
-                    if (root.filtered.length > 0) {
-                        root.selectedIndex = Math.min(root.filtered.length - 1, root.selectedIndex + 1);
-                        if (root.selectedIndex >= 0)
-                            list.positionViewAtIndex(root.selectedIndex, ListView.Contain);
-                    }
+                    root.moveSelection(1);
                 }
                 Keys.onUpPressed: {
                     if (root.showHistory && Calculator.history.length > 0 && !root.calcResult.valid) {
@@ -190,14 +280,19 @@ FocusScope {
                         historyList.positionViewAtIndex(root.historyIndex, ListView.Contain);
                         return;
                     }
-                    const minIdx = root.calcResult.valid ? -1 : 0;
-                    root.selectedIndex = Math.max(minIdx, root.selectedIndex - 1);
-                    if (root.selectedIndex >= 0)
-                        list.positionViewAtIndex(root.selectedIndex, ListView.Contain);
+                    root.moveSelection(-1);
                 }
                 Keys.onEscapePressed: event => {
                     if (root.showHistory) {
                         root.showHistory = false;
+                        root._syncFileSearch();
+                        event.accepted = true;
+                        return;
+                    }
+                    if (root.filesOnly) {
+                        root.filesOnly = false;
+                        root.selectedIndex = 0;
+                        root._syncFileSearch();
                         event.accepted = true;
                         return;
                     }
@@ -209,7 +304,9 @@ FocusScope {
                     visible: searchInput.text.length === 0
                     text: root.showHistory
                           ? "Enter expression (sin(30°), 2^10, ln(e), 5!)..."
-                          : "Search or calculate (2+2, sin(30°), log2(1024))..."
+                          : (root.isFileMode
+                             ? "Search files in ~ (Ctrl+Enter: open folder)..."
+                             : "Search apps, files (/ or f ), or calculate...")
                     color: Theme.text3
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.px(12)
@@ -237,6 +334,41 @@ FocusScope {
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
                         onClicked: { searchInput.text = ""; searchInput.forceActiveFocus(); }
+                    }
+                }
+
+                // Toggle files-only search mode
+                Rectangle {
+                    id: filesToggleBtn
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: Theme.px(26)
+                    height: Theme.px(26)
+                    radius: Theme.px(8)
+                    color: root.isFileMode
+                           ? Qt.rgba(Theme.blue.r, Theme.blue.g, Theme.blue.b, 0.22)
+                           : (filesBtnMa.containsMouse ? Qt.rgba(1, 1, 1, 0.1) : Qt.rgba(1, 1, 1, 0.05))
+                    border.width: root.isFileMode ? 1 : 0
+                    border.color: Qt.rgba(Theme.blue.r, Theme.blue.g, Theme.blue.b, 0.5)
+
+                    Icon {
+                        anchors.centerIn: parent
+                        name: "folder_open"
+                        size: Theme.px(14)
+                        color: root.isFileMode ? Theme.blue : Theme.text2
+                    }
+
+                    MouseArea {
+                        id: filesBtnMa
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            root.filesOnly = !root.filesOnly;
+                            root.showHistory = false;
+                            root.selectedIndex = 0;
+                            root._syncFileSearch();
+                            searchInput.forceActiveFocus();
+                        }
                     }
                 }
 
@@ -745,107 +877,227 @@ FocusScope {
             }
         }
 
-        // ───────── Vertical application list ─────────
+        // ───────── Files-only empty / loading state ─────────
+        Rectangle {
+            visible: root.isFileMode && root.items.length === 0
+            width: parent.width
+            height: Theme.px(88)
+            radius: Theme.px(11)
+            color: Qt.rgba(1, 1, 1, 0.04)
+
+            Text {
+                anchors.centerIn: parent
+                text: !root.fileSearchActive
+                      ? "Type to search files in ~"
+                      : (FileSearch.searching ? "Searching files..." : "No matching files found")
+                color: Theme.text3
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.px(12)
+            }
+        }
+
+        // ───────── Vertical application & file list ─────────
         ListView {
             id: list
-            visible: root.filtered.length > 0
+            visible: root.items.length > 0
             width: parent.width
             height: {
                 let maxH = Theme.px(312);
                 if (root.calcResult.valid) maxH -= Theme.px(82);
                 if (root.showHistory) maxH -= Theme.px(150);
-                return Math.max(Theme.px(104), Math.min(maxH, root.filtered.length * Theme.px(52)));
+                let totalH = 0;
+                for (let i = 0; i < root.items.length; i++) {
+                    totalH += root.items[i].kind === "header" ? Theme.px(24) : Theme.px(52);
+                }
+                return Math.max(Theme.px(52), Math.min(maxH, totalH));
             }
             spacing: Theme.px(2)
             clip: true
-            model: root.filtered
+            model: root.items
 
-            delegate: Rectangle {
-                id: rowItem
+            delegate: Item {
+                id: rowWrap
                 required property var modelData
                 required property int index
+                readonly property bool isHeader: modelData.kind === "header"
+                readonly property bool isFile: modelData.kind === "file"
+                readonly property bool selected: !isHeader && index === root.selectedIndex
+
                 width: ListView.view.width
-                height: Theme.px(50)
-                radius: Theme.px(11)
+                height: isHeader ? Theme.px(22) : Theme.px(50)
 
-                readonly property bool selected: index === root.selectedIndex
+                // Section header ("FILES")
+                Item {
+                    visible: rowWrap.isHeader
+                    anchors.fill: parent
 
-                color: selected ? Qt.rgba(1, 1, 1, 0.11)
-                     : rowMa.containsMouse ? Qt.rgba(1, 1, 1, 0.06)
-                     : "transparent"
-                Behavior on color { ColorAnimation { duration: 120 } }
+                    Text {
+                        anchors.left: parent.left
+                        anchors.leftMargin: Theme.px(8)
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: rowWrap.isHeader ? rowWrap.modelData.title : ""
+                        color: Theme.text3
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Theme.px(10)
+                        font.weight: Font.Bold
+                        font.letterSpacing: Theme.px(0.8)
+                    }
 
-                // Vertical indicator capsule on the left of selected item
+                    Text {
+                        visible: rowWrap.isHeader && rowWrap.modelData.loading
+                        anchors.right: parent.right
+                        anchors.rightMargin: Theme.px(8)
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "Searching..."
+                        color: Theme.text3
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Theme.px(10)
+                    }
+                }
+
+                // Selectable app or file row
                 Rectangle {
-                    anchors.left: parent.left
-                    anchors.leftMargin: Theme.px(4)
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: Theme.px(3)
-                    height: rowItem.selected ? Theme.px(22) : Theme.px(6)
-                    radius: width / 2
-                    color: Theme.text
-                    opacity: rowItem.selected ? 1 : 0
-                    Behavior on height { Spring { epsilon: 0.5 } }
-                    Behavior on opacity { NumberAnimation { duration: 130 } }
-                }
-
-                Row {
+                    id: rowItem
+                    visible: !rowWrap.isHeader
                     anchors.fill: parent
-                    anchors.leftMargin: Theme.px(14)
-                    anchors.rightMargin: Theme.px(12)
-                    spacing: Theme.px(12)
+                    radius: Theme.px(11)
 
-                    // Application icon backdrop
+                    color: rowWrap.selected ? Qt.rgba(1, 1, 1, 0.11)
+                         : rowMa.containsMouse ? Qt.rgba(1, 1, 1, 0.06)
+                         : "transparent"
+                    Behavior on color { ColorAnimation { duration: 120 } }
+
+                    // Vertical indicator capsule on the left of selected item
                     Rectangle {
+                        anchors.left: parent.left
+                        anchors.leftMargin: Theme.px(4)
                         anchors.verticalCenter: parent.verticalCenter
-                        width: Theme.px(34)
-                        height: width
-                        radius: Theme.px(9)
-                        color: Qt.rgba(1, 1, 1, 0.06)
+                        width: Theme.px(3)
+                        height: rowWrap.selected ? Theme.px(22) : Theme.px(6)
+                        radius: width / 2
+                        color: rowWrap.isFile ? Theme.blue : Theme.text
+                        opacity: rowWrap.selected ? 1 : 0
+                        Behavior on height { Spring { epsilon: 0.5 } }
+                        Behavior on opacity { NumberAnimation { duration: 130 } }
+                    }
 
-                        IconImage {
+                    Row {
+                        anchors.fill: parent
+                        anchors.leftMargin: Theme.px(14)
+                        anchors.rightMargin: Theme.px(12)
+                        spacing: Theme.px(12)
+
+                        // App or file icon backdrop
+                        Rectangle {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: Theme.px(34)
+                            height: width
+                            radius: Theme.px(9)
+                            color: rowWrap.isFile
+                                   ? Qt.rgba(rowWrap.modelData.file.iconColor.r, rowWrap.modelData.file.iconColor.g, rowWrap.modelData.file.iconColor.b, 0.14)
+                                   : Qt.rgba(1, 1, 1, 0.06)
+
+                            IconImage {
+                                visible: !rowWrap.isFile && !rowWrap.isHeader
+                                anchors.centerIn: parent
+                                implicitSize: Theme.px(22)
+                                source: (!rowWrap.isFile && !rowWrap.isHeader)
+                                        ? Quickshell.iconPath(rowWrap.modelData.entry.icon || "application-x-executable", "application-x-executable")
+                                        : ""
+                            }
+
+                            Icon {
+                                visible: rowWrap.isFile
+                                anchors.centerIn: parent
+                                name: rowWrap.isFile ? rowWrap.modelData.file.icon : "draft"
+                                size: Theme.px(18)
+                                color: rowWrap.isFile ? rowWrap.modelData.file.iconColor : Theme.text2
+                            }
+                        }
+
+                        // Title and description / relative path
+                        Column {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: parent.width - Theme.px(rowWrap.isFile ? 84 : 52)
+                            spacing: Theme.px(1)
+
+                            Text {
+                                width: parent.width
+                                elide: Text.ElideRight
+                                text: rowWrap.isFile
+                                      ? rowWrap.modelData.file.name
+                                      : (!rowWrap.isHeader ? (rowWrap.modelData.entry.name || rowWrap.modelData.entry.id) : "")
+                                color: Theme.text
+                                font.family: Theme.fontFamily
+                                font.pixelSize: Theme.px(13)
+                                font.weight: Font.DemiBold
+                            }
+
+                            Text {
+                                width: parent.width
+                                elide: rowWrap.isFile ? Text.ElideMiddle : Text.ElideRight
+                                text: rowWrap.isFile
+                                      ? rowWrap.modelData.file.relDir
+                                      : (!rowWrap.isHeader ? (rowWrap.modelData.entry.genericName || rowWrap.modelData.entry.comment || rowWrap.modelData.entry.id) : "")
+                                color: Theme.text2
+                                font.family: Theme.fontFamily
+                                font.pixelSize: Theme.px(11)
+                            }
+                        }
+                    }
+
+                    MouseArea {
+                        id: rowMa
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onEntered: if (!rowWrap.isHeader) root.selectedIndex = rowWrap.index
+                        onClicked: mouse => {
+                            if (rowWrap.isHeader) return;
+                            if (rowWrap.isFile) {
+                                if ((mouse.modifiers & Qt.ControlModifier) !== 0) {
+                                    FileSearch.openFolder(rowWrap.modelData.file);
+                                } else {
+                                    FileSearch.open(rowWrap.modelData.file.path);
+                                }
+                                if (root.host) root.host.collapse();
+                                return;
+                            }
+                            Apps.launch(rowWrap.modelData.entry);
+                            if (root.host) root.host.collapse();
+                        }
+                    }
+
+                    // Open parent folder button for file rows
+                    Rectangle {
+                        visible: rowWrap.isFile && (rowWrap.selected || rowMa.containsMouse || folderBtnMa.containsMouse)
+                        anchors.right: parent.right
+                        anchors.rightMargin: Theme.px(10)
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: Theme.px(26)
+                        height: Theme.px(26)
+                        radius: Theme.px(7)
+                        color: folderBtnMa.containsMouse ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(1, 1, 1, 0.08)
+
+                        Icon {
                             anchors.centerIn: parent
-                            implicitSize: Theme.px(22)
-                            source: Quickshell.iconPath(rowItem.modelData.icon || "application-x-executable", "application-x-executable")
-                        }
-                    }
-
-                    // Title and description
-                    Column {
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: parent.width - Theme.px(52)
-                        spacing: Theme.px(1)
-
-                        Text {
-                            width: parent.width
-                            elide: Text.ElideRight
-                            text: rowItem.modelData.name || rowItem.modelData.id
-                            color: Theme.text
-                            font.family: Theme.fontFamily
-                            font.pixelSize: Theme.px(13)
-                            font.weight: Font.DemiBold
+                            name: "folder_open"
+                            size: Theme.px(14)
+                            color: folderBtnMa.containsMouse ? Theme.blue : Theme.text2
                         }
 
-                        Text {
-                            width: parent.width
-                            elide: Text.ElideRight
-                            text: rowItem.modelData.genericName || rowItem.modelData.comment || rowItem.modelData.id
-                            color: Theme.text2
-                            font.family: Theme.fontFamily
-                            font.pixelSize: Theme.px(11)
+                        MouseArea {
+                            id: folderBtnMa
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                if (rowWrap.isFile) {
+                                    FileSearch.openFolder(rowWrap.modelData.file);
+                                    if (root.host) root.host.collapse();
+                                }
+                            }
                         }
-                    }
-                }
-
-                MouseArea {
-                    id: rowMa
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onEntered: root.selectedIndex = rowItem.index
-                    onClicked: {
-                        Apps.launch(rowItem.modelData);
-                        if (root.host) root.host.collapse();
                     }
                 }
             }

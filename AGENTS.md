@@ -22,7 +22,7 @@ This file gives AI coding agents and developers the context needed to work on **
 ├── shell.qml                   # ShellRoot: wallpaper Background windows, Island per screen, lazy SettingsWindow
 ├── Island.qml                  # Core window, state machine, focus grab, Live Wings, OSDs, dashboard, panel Loader
 ├── SettingsWindow.qml          # Standalone Hyprland/system settings app (FloatingWindow)
-├── services/                   # 26 QML singletons (pragma Singleton, import qs.services)
+├── services/                   # 27 QML singletons (pragma Singleton, import qs.services)
 │   ├── Apps.qml                # DesktopEntries search, launch-frequency scoring, pinned apps
 │   ├── Audio.qml               # PipeWire default sink/source, volume/mute, mic privacy detection
 │   ├── Auth.qml                # DEFERRED: polkit registration disabled; manual FIFO only (see KNOWN-ISSUES)
@@ -33,6 +33,7 @@ This file gives AI coding agents and developers the context needed to work on **
 │   ├── CpuProfile.qml          # CPU power profile controller (power-profiles-daemon via UPower)
 │   ├── Devices.qml             # Unified udev hotplug device tracker (zero idle CPU)
 │   ├── DeviceTypes.qml         # Declarative pluggable device type registry (gamepad, usb, ...)
+│   ├── FileSearch.qml          # Asynchronous $HOME file search (fd/find) with open & open-folder actions
 │   ├── HyprConf.qml            # Hyprland options, monitors, keybinds, persistence/sync to Lua config
 │   ├── IslandIpc.qml           # IpcHandler { target: "island" } for keybinds and external scripts
 │   ├── IslandPrefs.qml         # Persistent preferences (XDG config)
