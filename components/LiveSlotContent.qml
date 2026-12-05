@@ -69,7 +69,7 @@ Row {
                     cache: true
                     fillMode: Image.PreserveAspectCrop
                     asynchronous: true
-                    sourceSize: Qt.size(48, 48)
+                    sourceSize: Qt.size(Theme.px(48), Theme.px(48))
                     visible: status === Image.Ready && source !== ""
                 }
             }
@@ -77,7 +77,7 @@ Row {
             AudioWave {
                 visible: root.part === "right"
                 anchors.verticalCenter: parent.verticalCenter
-                active: Media.playing
+                active: Media.playing && root.visible
                 color: Media.playing ? Media.trackAccent : Theme.text3
                 Behavior on color { ColorAnimation { duration: 280 } }
                 maxH: Theme.px(12)
@@ -89,6 +89,7 @@ Row {
                 anchors.verticalCenter: parent.verticalCenter
                 width: Math.min(implicitWidth, Theme.px(74))
                 elide: Text.ElideRight
+                textFormat: Text.PlainText
                 text: Media.trackTitle
                 color: Theme.text2
                 font.family: Theme.fontFamily
@@ -250,6 +251,7 @@ Row {
                 anchors.verticalCenter: parent.verticalCenter
                 width: Math.min(implicitWidth, Theme.px(64))
                 elide: Text.ElideRight
+                textFormat: Text.PlainText
                 text: LiveActivity.ipcTask ? LiveActivity.ipcTask.label : ""
                 color: Theme.text2
                 font.family: Theme.fontFamily
@@ -369,7 +371,7 @@ Row {
             spacing: Theme.px(5)
             opacity: 1.0
             SequentialAnimation on opacity {
-                running: Timers.running && Timers.paused
+                running: root.visible && Timers.running && Timers.paused
                 loops: Animation.Infinite
                 NumberAnimation { to: 0.45; duration: 750; easing.type: Easing.InOutSine }
                 NumberAnimation { to: 1.0; duration: 750; easing.type: Easing.InOutSine }

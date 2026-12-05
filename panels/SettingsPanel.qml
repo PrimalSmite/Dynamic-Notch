@@ -22,7 +22,7 @@ Item {
     property bool wantsTextInput: fontDropdownOpen && fontSearchInput.activeFocus
 
     implicitWidth: Theme.px(440)
-    implicitHeight: Theme.px(390)
+    implicitHeight: Theme.px(420)
 
     property int activeTab: 0 // 0: Notch & UI, 1: Controls, 2: System
 
@@ -41,20 +41,19 @@ Item {
     readonly property int nightTemp: SysToggles.nightTemp
     readonly property bool keepAwake: SysToggles.keepAwake
     readonly property bool gameMode: SysToggles.gameMode
-    property real brightness: 0.8
 
     // Wired network (LAN)
     property string lanIp: ""
-    property string lanInterface: "enp34s0"
+    property string lanInterface: ""
     property bool ipCopied: false
 
     // Audio sink dropdown menu
     property bool audioMenuOpen: false
-    readonly property var sinks: Pipewire.nodes ? Pipewire.nodes.values.filter(n => n.isSink && !n.isStream && n.audio) : []
+    readonly property var sinks: Pipewire.nodes ? Pipewire.nodes.values.filter(n => n && n.isSink && !n.isStream && n.audio) : []
 
     // User and system
     readonly property string userName: Quickshell.env("USER") || "user"
-    readonly property string hostName: Quickshell.env("HOSTNAME") || "archlinux"
+    readonly property string hostName: Paths.hostname
     property string uptimeStr: "Uptime: ..."
 
     readonly property PwNode defaultSource: Audio.source
@@ -63,15 +62,19 @@ Item {
     PwObjectTracker { objects: (root.defaultSource ? [root.defaultSource] : []).concat(root.sinks) }
 
     Component.onCompleted: {
-        refreshHardwareStatus();
-        initFonts();
+        Brightness.ensureInit();
+    }
+
+    onActiveTabChanged: {
+        if (activeTab === 2) refreshHardwareStatus();
     }
 
     Timer {
         id: statusPoller
         interval: 10000
-        running: root.visible
+        running: root.visible && root.activeTab === 2
         repeat: true
+        triggeredOnStart: true
         onTriggered: root.refreshHardwareStatus()
     }
 
@@ -171,39 +174,17 @@ Item {
         else if (event.key === Qt.Key_L || t === "l" || t === "д") { lockScreen(); event.accepted = true; }
         else if (event.key === Qt.Key_R || t === "r" || t === "к") { reloadHyprland(); event.accepted = true; }
         else if (event.key === Qt.Key_Left) {
-            brightness = Math.max(0.05, brightness - 0.05);
-            brightDebounce.restart();
+            Brightness.setLevel(Brightness.level - 0.05);
             event.accepted = true;
         } else if (event.key === Qt.Key_Right) {
-            brightness = Math.min(1.0, brightness + 0.05);
-            brightDebounce.restart();
+            Brightness.setLevel(Brightness.level + 0.05);
             event.accepted = true;
         }
     }
 
-    function cleanSinkName(n) {
-        if (!n) return "Audio Output";
-        let s = n.description || n.nickname || n.name || "";
-        s = s.replace(/Analog Stereo/gi, "Speakers / Line Out")
-             .replace(/Digital Stereo \(HDMI.*?\)/gi, "HDMI Monitor")
-             .replace(/Audio Controller/gi, "")
-             .replace(/Built-in Audio/gi, "Built-in Audio");
-        return s.trim() || "Audio Output";
-    }
-
-    function sinkIcon(n) {
-        if (!n) return "volume_up";
-        const name = ((n.description || "") + " " + (n.name || "")).toLowerCase();
-        if (name.includes("headphone") || name.includes("headset")) return "headphones";
-        if (name.includes("hdmi") || name.includes("displayport") || name.includes("tv")) return "tv";
-        if (name.includes("speaker")) return "speaker";
-        return "volume_up";
-    }
-
-    function isDefaultSink(n) {
-        if (!n || !Audio.sink) return false;
-        return n.id === Audio.sink.id || n.name === Audio.sink.name;
-    }
+    function cleanSinkName(n) { return Audio.cleanSinkName(n); }
+    function sinkIcon(n) { return Audio.iconForNode(n); }
+    function isDefaultSink(n) { return Audio.isDefaultSink(n); }
 
     function copyLanIp() {
         const ip = root.lanIp !== "" ? root.lanIp : "127.0.0.1";
@@ -212,13 +193,26 @@ Item {
         ipCopiedTimer.restart();
     }
 
-    function openUserTerminal() {
-        Quickshell.execDetached(["sh", "-c", "CFG=\"${XDG_CONFIG_HOME:-$HOME/.config}/hypr\"; TERM_CMD=$(grep -oP 'terminal\\s*=\\s*\"\\K[^\"]+' \"$CFG/variables.lua\" 2>/dev/null || true); [ -z \"$TERM_CMD\" ] && TERM_CMD=$(grep -oP '^\\s*\\$terminal\\s*=\\s*\\K\\S+' \"$CFG/hyprland.conf\" 2>/dev/null | head -n1 || true); [ -z \"$TERM_CMD\" ] && TERM_CMD=\"$TERMINAL\"; [ -z \"$TERM_CMD\" ] && command -v foot >/dev/null 2>&1 && TERM_CMD=\"foot\"; [ -z \"$TERM_CMD\" ] && command -v kitty >/dev/null 2>&1 && TERM_CMD=\"kitty\"; [ -z \"$TERM_CMD\" ] && command -v alacritty >/dev/null 2>&1 && TERM_CMD=\"alacritty\"; [ -z \"$TERM_CMD\" ] && TERM_CMD=\"xdg-terminal-exec\"; exec $TERM_CMD"]);
+    function _launchTerm(extraCmd) {
+        if (host) host.collapse();
+        Quickshell.execDetached([
+            "sh", "-c",
+            "CFG=\"${XDG_CONFIG_HOME:-$HOME/.config}/hypr\"; " +
+            "TERM_CMD=$(sed -n 's/.*terminal[[:space:]]*=[[:space:]]*\"\\([^\"]*\\)\".*/\\1/p' \"$CFG/variables.lua\" 2>/dev/null | head -n1); " +
+            "[ -z \"$TERM_CMD\" ] && TERM_CMD=$(sed -n 's/^[[:space:]]*\\$terminal[[:space:]]*=[[:space:]]*\\([^[:space:]]*\\).*/\\1/p' \"$CFG/hyprland.conf\" 2>/dev/null | head -n1); " +
+            "[ -z \"$TERM_CMD\" ] && TERM_CMD=\"$TERMINAL\"; " +
+            "for cand in \"$TERM_CMD\" foot kitty alacritty xdg-terminal-exec; do " +
+            "  [ -n \"$cand\" ] && command -v \"$cand\" >/dev/null 2>&1 && { TERM_CMD=\"$cand\"; break; }; " +
+            "done; " +
+            "if [ -n \"$1\" ]; then " +
+            "  if [ \"$(basename -- \"$TERM_CMD\")\" = \"xdg-terminal-exec\" ]; then exec \"$TERM_CMD\" \"$1\"; else exec \"$TERM_CMD\" -e \"$1\"; fi; " +
+            "else exec \"$TERM_CMD\"; fi",
+            "_", extraCmd || ""
+        ]);
     }
 
-    function openBtop() {
-        Quickshell.execDetached(["sh", "-c", "CFG=\"${XDG_CONFIG_HOME:-$HOME/.config}/hypr\"; TERM_CMD=$(grep -oP 'terminal\\s*=\\s*\"\\K[^\"]+' \"$CFG/variables.lua\" 2>/dev/null || true); [ -z \"$TERM_CMD\" ] && TERM_CMD=$(grep -oP '^\\s*\\$terminal\\s*=\\s*\\K\\S+' \"$CFG/hyprland.conf\" 2>/dev/null | head -n1 || true); [ -z \"$TERM_CMD\" ] && TERM_CMD=\"$TERMINAL\"; [ -z \"$TERM_CMD\" ] && command -v foot >/dev/null 2>&1 && TERM_CMD=\"foot\"; [ -z \"$TERM_CMD\" ] && command -v kitty >/dev/null 2>&1 && TERM_CMD=\"kitty\"; [ -z \"$TERM_CMD\" ] && command -v alacritty >/dev/null 2>&1 && TERM_CMD=\"alacritty\"; [ -z \"$TERM_CMD\" ] && TERM_CMD=\"xdg-terminal-exec\"; exec $TERM_CMD -e btop"]);
-    }
+    function openUserTerminal() { _launchTerm(""); }
+    function openBtop() { _launchTerm("btop"); }
 
     function toggleNightLight() { SysToggles.toggleNightLight(); }
     function toggleKeepAwake() { SysToggles.toggleKeepAwake(); }
@@ -242,25 +236,6 @@ Item {
 
     function reloadHyprland() {
         Quickshell.execDetached(["sh", "-c", "hyprctl reload && notify-send -a 'Dynamic Notch' 'Hyprland' 'Configuration reloaded'"]);
-    }
-
-    Timer {
-        id: brightDebounce
-        interval: 120
-        onTriggered: {
-            const val = Math.round(root.brightness * 100);
-            Quickshell.execDetached([
-                "sh", "-c",
-                "if [ -n \"$(ls -A /sys/class/backlight 2>/dev/null)\" ] && command -v brightnessctl >/dev/null 2>&1; then " +
-                "  brightnessctl -c backlight set " + val + "% >/dev/null 2>&1; " +
-                "fi; " +
-                "if command -v ddcutil >/dev/null 2>&1; then " +
-                "  for b in $(ddcutil detect --brief 2>/dev/null | sed -n 's/.*\\/dev\\/i2c-\\([0-9]*\\).*/\\1/p'); do " +
-                "    ddcutil --bus \"$b\" --noverify --sleep-multiplier .1 setvcp 10 " + val + " >/dev/null 2>&1 & " +
-                "  done; " +
-                "fi"
-            ]);
-        }
     }
 
     // ── Main UI Layout ──
@@ -376,7 +351,7 @@ Item {
             id: tabNotch
             visible: root.activeTab === 0
             width: parent.width
-            height: Theme.px(350)
+            height: Math.max(Theme.px(200), root.height - Theme.px(78))
             contentWidth: width
             contentHeight: tabNotchCol.implicitHeight
             clip: true
@@ -437,12 +412,12 @@ Item {
                                         anchors.verticalCenter: parent.verticalCenter
                                         name: indBtn.modelData.icon
                                         size: Theme.px(12)
-                                        color: indBtn.active ? "#000000" : Theme.text2
+                                        color: indBtn.active ? Theme.textOnAccent : Theme.text2
                                     }
                                     Text {
                                         anchors.verticalCenter: parent.verticalCenter
                                         text: indBtn.modelData.name
-                                        color: indBtn.active ? "#000000" : Theme.text2
+                                        color: indBtn.active ? Theme.textOnAccent : Theme.text2
                                         font.family: Theme.fontFamily
                                         font.pixelSize: Theme.px(9)
                                         font.weight: indBtn.active ? Font.Bold : Font.Normal
@@ -454,7 +429,7 @@ Item {
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
-                                    onClicked: IslandPrefs.compactWidget = indBtn.modelData.id
+                                    onClicked: IslandPrefs.setCompactWidget(indBtn.modelData.id)
                                 }
                             }
                         }
@@ -472,7 +447,7 @@ Item {
                             text: "Clock Seconds (HH:MM:SS)"
                             color: Theme.text
                             font.family: Theme.fontFamily
-                            font.pixelSize: Theme.px(11)
+                            font.pixelSize: Theme.fpx(11)
                         }
                         Rectangle {
                             anchors.right: parent.right
@@ -483,13 +458,13 @@ Item {
                                 width: Theme.px(14); height: width; radius: width / 2
                                 anchors.verticalCenter: parent.verticalCenter
                                 x: IslandPrefs.showSeconds ? (parent.width - width - Theme.px(2)) : Theme.px(2)
-                                color: IslandPrefs.showSeconds ? "#000000" : Theme.text
+                                color: IslandPrefs.showSeconds ? Theme.textOnAccent : Theme.text
                                 Behavior on x { Spring { epsilon: 0.1 } }
                             }
                             MouseArea {
                                 anchors.fill: parent
                                 cursorShape: Qt.PointingHandCursor
-                                onClicked: IslandPrefs.showSeconds = !IslandPrefs.showSeconds
+                                onClicked: IslandPrefs.toggleSeconds()
                             }
                         }
                     }
@@ -503,7 +478,7 @@ Item {
                             text: "Auto Collapse When Cursor Leaves"
                             color: Theme.text
                             font.family: Theme.fontFamily
-                            font.pixelSize: Theme.px(11)
+                            font.pixelSize: Theme.fpx(11)
                         }
                         Rectangle {
                             anchors.right: parent.right
@@ -514,13 +489,13 @@ Item {
                                 width: Theme.px(14); height: width; radius: width / 2
                                 anchors.verticalCenter: parent.verticalCenter
                                 x: IslandPrefs.autoCollapse ? (parent.width - width - Theme.px(2)) : Theme.px(2)
-                                color: IslandPrefs.autoCollapse ? "#000000" : Theme.text
+                                color: IslandPrefs.autoCollapse ? Theme.textOnAccent : Theme.text
                                 Behavior on x { Spring { epsilon: 0.1 } }
                             }
                             MouseArea {
                                 anchors.fill: parent
                                 cursorShape: Qt.PointingHandCursor
-                                onClicked: IslandPrefs.autoCollapse = !IslandPrefs.autoCollapse
+                                onClicked: IslandPrefs.toggleAutoCollapse()
                             }
                         }
                     }
@@ -534,7 +509,7 @@ Item {
                             text: "Hide Notch in Fullscreen / Games"
                             color: Theme.text
                             font.family: Theme.fontFamily
-                            font.pixelSize: Theme.px(11)
+                            font.pixelSize: Theme.fpx(11)
                         }
                         Rectangle {
                             anchors.right: parent.right
@@ -545,13 +520,13 @@ Item {
                                 width: Theme.px(14); height: width; radius: width / 2
                                 anchors.verticalCenter: parent.verticalCenter
                                 x: IslandPrefs.hideInGames ? (parent.width - width - Theme.px(2)) : Theme.px(2)
-                                color: IslandPrefs.hideInGames ? "#000000" : Theme.text
+                                color: IslandPrefs.hideInGames ? Theme.textOnAccent : Theme.text
                                 Behavior on x { Spring { epsilon: 0.1 } }
                             }
                             MouseArea {
                                 anchors.fill: parent
                                 cursorShape: Qt.PointingHandCursor
-                                onClicked: IslandPrefs.hideInGames = !IslandPrefs.hideInGames
+                                onClicked: IslandPrefs.toggleHideInGames()
                             }
                         }
                     }
@@ -819,6 +794,7 @@ Item {
                                 hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
                                 onClicked: {
+                                    if (root.allFonts.length === 0) root.initFonts();
                                     root.fontQuery = "";
                                     root.fontDropdownOpen = true;
                                     focusTimer.restart();
@@ -865,7 +841,7 @@ Item {
                                 width: Theme.px(14); height: width; radius: width / 2
                                 anchors.verticalCenter: parent.verticalCenter
                                 x: IslandPrefs.liveWingsEnabled ? (parent.width - width - Theme.px(2)) : Theme.px(2)
-                                color: IslandPrefs.liveWingsEnabled ? "#000000" : Theme.text
+                                color: IslandPrefs.liveWingsEnabled ? Theme.textOnAccent : Theme.text
                                 Behavior on x { Spring { epsilon: 0.1 } }
                             }
                             MouseArea {
@@ -904,12 +880,12 @@ Item {
                                         anchors.verticalCenter: parent.verticalCenter
                                         name: modelData.icon
                                         size: Theme.px(13)
-                                        color: active ? "#000000" : Theme.textDim
+                                        color: active ? Theme.textOnAccent : Theme.textDim
                                     }
                                     Text {
                                         anchors.verticalCenter: parent.verticalCenter
                                         text: modelData.name
-                                        color: active ? "#000000" : Theme.text
+                                        color: active ? Theme.textOnAccent : Theme.text
                                         font.family: Theme.fontFamily
                                         font.pixelSize: Theme.px(10.5)
                                         font.weight: active ? Font.DemiBold : Font.Medium
@@ -949,7 +925,7 @@ Item {
                                 Text {
                                     anchors.centerIn: parent
                                     text: glowModeOpt.modelData.name
-                                    color: glowModeOpt.active ? "#000000" : Theme.text2
+                                    color: glowModeOpt.active ? Theme.textOnAccent : Theme.text2
                                     font.family: Theme.fontFamily
                                     font.pixelSize: Theme.px(10)
                                     font.weight: glowModeOpt.active ? Font.Bold : Font.Normal
@@ -960,16 +936,7 @@ Item {
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
-                                    onClicked: {
-                                        const m = glowModeOpt.modelData.mode;
-                                        if (m === "off") {
-                                            if (IslandPrefs.liveAmbientGlow) IslandPrefs.togglePref("liveAmbientGlow");
-                                        } else {
-                                            if (!IslandPrefs.liveAmbientGlow) IslandPrefs.togglePref("liveAmbientGlow");
-                                            const wantFull = (m === "full");
-                                            if (IslandPrefs.ambientGlowFull !== wantFull) IslandPrefs.togglePref("ambientGlowFull");
-                                        }
-                                    }
+                                    onClicked: IslandPrefs.setRimGlowMode(glowModeOpt.modelData.mode)
                                 }
                             }
                         }
@@ -1019,12 +986,12 @@ Item {
                                         anchors.verticalCenter: parent.verticalCenter
                                         name: wingOpt.modelData.icon
                                         size: Theme.px(12)
-                                        color: wingOpt.active ? "#000000" : Theme.text2
+                                        color: wingOpt.active ? Theme.textOnAccent : Theme.text2
                                     }
                                     Text {
                                         anchors.verticalCenter: parent.verticalCenter
                                         text: wingOpt.modelData.name
-                                        color: wingOpt.active ? "#000000" : Theme.text2
+                                        color: wingOpt.active ? Theme.textOnAccent : Theme.text2
                                         font.family: Theme.fontFamily
                                         font.pixelSize: Theme.px(10)
                                         font.weight: wingOpt.active ? Font.Bold : Font.Normal
@@ -1051,7 +1018,7 @@ Item {
             id: tabControls
             visible: root.activeTab === 1
             width: parent.width
-            height: Theme.px(322)
+            height: Math.max(Theme.px(200), root.height - Theme.px(78))
             clip: true
             contentWidth: width
             contentHeight: tabControlsCol.implicitHeight
@@ -1268,7 +1235,7 @@ Item {
                                 anchors.fill: parent
                                 hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
-                                onClicked: Quickshell.execDetached(["pavucontrol"])
+                                onClicked: { if (root.host) root.host.collapse(); Quickshell.execDetached(["pavucontrol"]); }
                             }
                         }
                     }
@@ -1309,7 +1276,7 @@ Item {
                         Text {
                             anchors.right: parent.right
                             anchors.verticalCenter: parent.verticalCenter
-                            text: Math.round(root.brightness * 100) + "%"
+                            text: Math.round(Brightness.level * 100) + "%"
                             color: Theme.text
                             font.family: Theme.fontFamily
                             font.pixelSize: Theme.px(11)
@@ -1321,13 +1288,10 @@ Item {
                     Bar {
                         width: parent.width
                         height: Theme.px(8)
-                        value: root.brightness
+                        value: Brightness.level
                         tint: Theme.controlFill
                         interactive: true
-                        onMoved: v => {
-                            root.brightness = v;
-                            brightDebounce.restart();
-                        }
+                        onMoved: v => Brightness.setLevel(v)
                     }
 
                     Rectangle { width: parent.width; height: 1; color: Theme.divider }
@@ -1349,11 +1313,11 @@ Item {
                                 Icon {
                                     name: "bedtime"
                                     size: Theme.px(15)
-                                    color: root.nightLight ? "#000000" : Theme.text
+                                    color: root.nightLight ? Theme.textOnAccent : Theme.text
                                 }
                                 Text {
                                     text: root.nightLight ? "Night Light [N]" : "Night Light [N]"
-                                    color: root.nightLight ? "#000000" : Theme.text
+                                    color: root.nightLight ? Theme.textOnAccent : Theme.text
                                     font.family: Theme.fontFamily
                                     font.pixelSize: Theme.px(10)
                                     font.weight: Font.Medium
@@ -1378,11 +1342,11 @@ Item {
                                 Icon {
                                     name: "do_not_disturb_on"
                                     size: Theme.px(15)
-                                    color: Notifs.dnd ? "#000000" : Theme.text
+                                    color: Notifs.dnd ? Theme.textOnAccent : Theme.text
                                 }
                                 Text {
                                     text: Notifs.dnd ? "DND Active [D]" : "Do Not Disturb [D]"
-                                    color: Notifs.dnd ? "#000000" : Theme.text
+                                    color: Notifs.dnd ? Theme.textOnAccent : Theme.text
                                     font.family: Theme.fontFamily
                                     font.pixelSize: Theme.px(10)
                                     font.weight: Font.Medium
@@ -1416,12 +1380,12 @@ Item {
                             anchors.horizontalCenter: parent.horizontalCenter
                             name: "sports_esports"
                             size: Theme.px(16)
-                            color: root.gameMode ? "#000000" : Theme.text
+                            color: root.gameMode ? Theme.textOnAccent : Theme.text
                         }
                         Text {
                             anchors.horizontalCenter: parent.horizontalCenter
                             text: "Game Mode [G]"
-                            color: root.gameMode ? "#000000" : Theme.text
+                            color: root.gameMode ? Theme.textOnAccent : Theme.text
                             font.family: Theme.fontFamily
                             font.pixelSize: Theme.px(10)
                             font.weight: Font.Medium
@@ -1447,12 +1411,12 @@ Item {
                             anchors.horizontalCenter: parent.horizontalCenter
                             name: "coffee"
                             size: Theme.px(16)
-                            color: root.keepAwake ? "#000000" : Theme.text
+                            color: root.keepAwake ? Theme.textOnAccent : Theme.text
                         }
                         Text {
                             anchors.horizontalCenter: parent.horizontalCenter
                             text: "Keep Awake [A]"
-                            color: root.keepAwake ? "#000000" : Theme.text
+                            color: root.keepAwake ? Theme.textOnAccent : Theme.text
                             font.family: Theme.fontFamily
                             font.pixelSize: Theme.px(10)
                             font.weight: Font.Medium
@@ -1718,7 +1682,7 @@ Item {
                             id: copyIpText
                             anchors.centerIn: parent
                             text: root.ipCopied ? "Copied!" : "Copy IP"
-                            color: root.ipCopied ? "#000000" : Theme.text2
+                            color: root.ipCopied ? Theme.textOnAccent : Theme.text2
                             font.family: Theme.fontFamily
                             font.pixelSize: Theme.px(10)
                             font.weight: Font.Medium
@@ -1844,7 +1808,7 @@ Item {
                         anchors.fill: parent
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: Quickshell.execDetached(["pavucontrol"])
+                        onClicked: { if (root.host) root.host.collapse(); Quickshell.execDetached(["pavucontrol"]); }
                     }
                 }
 

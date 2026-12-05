@@ -80,6 +80,7 @@ Item {
     }
 
     function openRecordingsDir() {
+        if (root.host) root.host.collapse();
         Quickshell.execDetached(["sh", "-c", "mkdir -p \"$1\" && xdg-open \"$1\" >/dev/null 2>&1 &", "_", Recorder.outDir]);
     }
 
@@ -105,7 +106,7 @@ Item {
     Column {
         id: mainCol
         width: parent.width
-        spacing: Theme.px(12)
+        spacing: Theme.px(8)
 
         // ── 1. Top Header: < RECORD on left, ● IDLE / REC on right ──
         Item {
@@ -159,11 +160,11 @@ Item {
                     width: Theme.px(8)
                     height: width
                     radius: width / 2
-                    color: Recorder.recording ? root.recRed : (Recorder.counting ? root.warmAccent : root.idleGreen)
+                    color: !Recorder.available ? root.recRed : (Recorder.recording ? root.recRed : (Recorder.counting ? root.warmAccent : root.idleGreen))
                     Behavior on color { ColorAnimation { duration: 200 } }
 
                     SequentialAnimation on opacity {
-                        running: Recorder.recording || Recorder.counting
+                        running: root.visible && (Recorder.recording || Recorder.counting)
                         loops: Animation.Infinite
                         NumberAnimation { to: 0.35; duration: 650; easing.type: Easing.InOutSine }
                         NumberAnimation { to: 1.0; duration: 650; easing.type: Easing.InOutSine }
@@ -172,24 +173,25 @@ Item {
 
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
-                    text: Recorder.recording ? ("REC · " + Recorder.elapsedText)
+                    text: !Recorder.available ? "NOT INSTALLED"
+                        : Recorder.recording ? ("REC · " + Recorder.elapsedText)
                         : Recorder.counting ? ("STARTING · " + Recorder.countdownLeft)
                         : "IDLE"
-                    color: Recorder.recording ? root.recRed : (Recorder.counting ? root.warmAccent : Theme.text2)
+                    color: !Recorder.available ? root.recRed : (Recorder.recording ? root.recRed : (Recorder.counting ? root.warmAccent : Theme.text2))
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.px(11)
                     font.weight: Font.Medium
-                    font.letterSpacing: 1.8
+                    font.letterSpacing: Theme.px(1.8)
                     font.features: { "tnum": 1 }
                 }
             }
         }
 
-        // ── 2. Viewfinder Frame Box: Screen recorder + 60 fps · High quality · Fullscreen ──
+        // ── 2. Viewfinder Frame Box: Screen recorder + 60 fps · Cursor shown · Fullscreen ──
         Item {
             id: viewfinderBox
             width: parent.width
-            height: Theme.px(76)
+            height: Theme.px(72)
 
             readonly property real bracketLen: Theme.px(14)
             readonly property real bracketThick: Math.max(1.5, Theme.px(1.5))
@@ -228,14 +230,16 @@ Item {
                 }
 
                 Text {
-                    text: Recorder.fps + " fps · "
-                        + (Recorder.showCursor ? "High quality" : "Cursor hidden")
-                        + " · "
-                        + (Recorder.target === "screen" ? "Fullscreen" : "Region")
-                        + (IslandPrefs.recCountdown > 0 ? (" · " + IslandPrefs.recCountdown + "s delay") : "")
-                    color: Theme.text2
+                    text: !Recorder.available
+                        ? (Recorder.statusError || "gpu-screen-recorder not installed")
+                        : (Recorder.fps + " fps · "
+                            + (Recorder.showCursor ? "Cursor shown" : "Cursor hidden")
+                            + " · "
+                            + (Recorder.target === "screen" ? "Fullscreen" : "Region")
+                            + (IslandPrefs.recCountdown > 0 ? (" · " + IslandPrefs.recCountdown + "s delay") : ""))
+                    color: !Recorder.available ? root.recRed : Theme.text2
                     font.family: Theme.fontFamily
-                    font.pixelSize: Theme.px(12)
+                    font.pixelSize: Theme.fpx(12)
                 }
             }
 
@@ -411,7 +415,8 @@ Item {
                 : (startRecMa.containsMouse ? root.slateHover : root.slateFill)
             border.width: Recorder.recording ? 1 : 0
             border.color: root.recRed
-            scale: startRecMa.pressed ? 0.96 : (startRecMa.containsMouse ? 1.015 : 1.0)
+            opacity: Recorder.available ? 1.0 : 0.45
+            scale: !Recorder.available ? 1.0 : (startRecMa.pressed ? 0.96 : (startRecMa.containsMouse ? 1.015 : 1.0))
 
             Behavior on color { ColorAnimation { duration: 180 } }
             Behavior on scale { Spring { epsilon: 0.01 } }
@@ -431,14 +436,16 @@ Item {
 
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
-                    text: Recorder.recording
+                    text: !Recorder.available
+                        ? "gpu-screen-recorder not installed"
+                        : Recorder.recording
                         ? ("Stop recording · " + Recorder.elapsedText)
                         : Recorder.counting
                         ? ("Cancel · " + Recorder.countdownLeft)
                         : "Start recording"
                     color: Theme.text
                     font.family: Theme.fontFamily
-                    font.pixelSize: Theme.px(14)
+                    font.pixelSize: Theme.fpx(14)
                     font.weight: Font.Medium
                     font.features: { "tnum": 1 }
                 }
@@ -447,8 +454,9 @@ Item {
             MouseArea {
                 id: startRecMa
                 anchors.fill: parent
-                hoverEnabled: true
-                cursorShape: Qt.PointingHandCursor
+                enabled: Recorder.available
+                hoverEnabled: enabled
+                cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
                 onClicked: root.toggleRec()
             }
         }
@@ -480,19 +488,13 @@ Item {
 
                     Text {
                         anchors.verticalCenter: parent.verticalCenter
+                        textFormat: Text.PlainText
                         text: root.micName
                         color: Recorder.audioMic ? Theme.text : Theme.text3
                         font.family: Theme.fontFamily
-                        font.pixelSize: Theme.px(12)
-                        width: Theme.px(106)
+                        font.pixelSize: Theme.fpx(12)
+                        width: Theme.px(120)
                         elide: Text.ElideRight
-                    }
-
-                    Icon {
-                        anchors.verticalCenter: parent.verticalCenter
-                        name: "expand_more"
-                        size: Theme.px(13)
-                        color: Theme.text3
                     }
                 }
 
@@ -723,9 +725,9 @@ Item {
                 height: Theme.px(24)
                 width: openBtnText.implicitWidth + Theme.px(18)
                 radius: height / 2
-                color: openMa.containsMouse ? Qt.rgba(223, 196, 150, 0.16) : "transparent"
+                color: openMa.containsMouse ? Qt.rgba(root.warmAccent.r, root.warmAccent.g, root.warmAccent.b, 0.16) : "transparent"
                 border.width: 1
-                border.color: Qt.rgba(223, 196, 150, 0.45)
+                border.color: Qt.rgba(root.warmAccent.r, root.warmAccent.g, root.warmAccent.b, 0.45)
                 scale: openMa.pressed ? 0.93 : 1.0
                 Behavior on scale { Spring { epsilon: 0.01 } }
                 Behavior on color { ColorAnimation { duration: 140 } }
@@ -738,7 +740,7 @@ Item {
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.px(10)
                     font.weight: Font.Bold
-                    font.letterSpacing: 0.6
+                    font.letterSpacing: Theme.px(0.6)
                 }
 
                 MouseArea {
@@ -762,7 +764,7 @@ Item {
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.px(10)
                 font.weight: Font.DemiBold
-                font.letterSpacing: 2.0
+                font.letterSpacing: Theme.px(2.0)
             }
 
             // Empty state
@@ -776,7 +778,7 @@ Item {
                     text: "No recent recordings"
                     color: Theme.text3
                     font.family: Theme.fontFamily
-                    font.pixelSize: Theme.px(12)
+                    font.pixelSize: Theme.fpx(12)
                 }
             }
 
@@ -813,10 +815,11 @@ Item {
 
                             Text {
                                 anchors.verticalCenter: parent.verticalCenter
+                                textFormat: Text.PlainText
                                 text: recRow.modelData.split("/").pop() || recRow.modelData
                                 color: Theme.text2
                                 font.family: Theme.fontFamily
-                                font.pixelSize: Theme.px(11)
+                                font.pixelSize: Theme.fpx(11)
                                 width: parent.width - Theme.px(26)
                                 elide: Text.ElideMiddle
                             }
@@ -827,7 +830,10 @@ Item {
                             anchors.fill: parent
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
-                            onClicked: Quickshell.execDetached(["xdg-open", recRow.modelData])
+                            onClicked: {
+                                if (root.host) root.host.collapse();
+                                Quickshell.execDetached(["xdg-open", recRow.modelData]);
+                            }
                         }
                     }
                 }

@@ -63,6 +63,14 @@ Singleton {
                     Math.max(0, Math.min(1, (parseInt(parts[2], 10) || 0) / 100)),
                     Math.max(0, Math.min(1, (parseInt(parts[3], 10) || 0) / 100))
                 ];
+                const cur = root.levels;
+                if (cur.length === 4
+                    && Math.abs(next[0] - cur[0]) < 0.005
+                    && Math.abs(next[1] - cur[1]) < 0.005
+                    && Math.abs(next[2] - cur[2]) < 0.005
+                    && Math.abs(next[3] - cur[3]) < 0.005) {
+                    return;
+                }
                 root.levels = next;
             }
         }

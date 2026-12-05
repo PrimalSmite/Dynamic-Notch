@@ -70,10 +70,10 @@ Singleton {
         const out = [];
         for (let i = 0; i < nodes.length; i++) {
             const n = nodes[i];
-            if (!n || n.isStream) continue;
+            if (!n || n.isStream || !n.audio) continue;
             const props = n.properties || ({});
             const mclass = String(props["media.class"] || "");
-            if (!n.isSink || mclass.indexOf("Audio/Source") !== -1 || mclass.indexOf("Audio/Duplex") !== -1) {
+            if (mclass.indexOf("Audio/Source") !== -1 || mclass.indexOf("Audio/Duplex") !== -1 || (!n.isSink && mclass === "")) {
                 out.push(n);
             }
         }
@@ -84,9 +84,9 @@ Singleton {
         objects: Pipewire.nodes ? Pipewire.nodes.values : []
     }
 
-    readonly property string sinkName: {
-        if (!sink) return "";
-        let raw = (sink.description || sink.nickname || sink.name || "").trim();
+    function cleanSinkName(node) {
+        if (!node) return "";
+        let raw = (node.description || node.nickname || node.name || "").trim();
         raw = raw.replace(/\s+(Analog|Digital)\s+Stereo.*$/i, "")
                  .replace(/\s+IEC958.*$/i, "")
                  .replace(/\s*\([^)]*Controller[^)]*\)/gi, "")
@@ -94,14 +94,24 @@ Singleton {
         return raw || "Audio Output";
     }
 
-    readonly property string sinkIcon: {
-        const s = sinkName.toLowerCase();
+    function iconForNode(node) {
+        const s = cleanSinkName(node).toLowerCase();
         if (s.indexOf("headphone") !== -1 || s.indexOf("headset") !== -1 || s.indexOf("earbud") !== -1 || s.indexOf("buds") !== -1)
             return "headphones";
         if (s.indexOf("hdmi") !== -1 || s.indexOf("displayport") !== -1 || s.indexOf("monitor") !== -1 || s.indexOf("tv") !== -1)
             return "tv";
+        if (s.indexOf("usb") !== -1) return "usb";
         return "speaker";
     }
+
+    function isDefaultSink(node) {
+        if (!node || !sink) return false;
+        return node === sink || node.id === sink.id || (node.name && node.name === sink.name);
+    }
+
+    readonly property string sinkName: cleanSinkName(sink)
+
+    readonly property string sinkIcon: iconForNode(sink)
 
     signal volumeStepped(real delta, int boundary)
     signal micMuteToggled(bool muted)

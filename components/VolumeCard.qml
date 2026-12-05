@@ -10,24 +10,8 @@ Rectangle {
     readonly property var _rawSinks: Pipewire.nodes ? Pipewire.nodes.values.filter(n => n && n.isSink && !n.isStream) : []
     readonly property var sinks: _rawSinks.filter(n => n.audio)
 
-    function cleanSinkName(n) {
-        if (!n) return "";
-        let s = n.description || n.nickname || n.name || "";
-        s = s.replace(/Analog Stereo/gi, "Speakers")
-             .replace(/Digital Stereo \(HDMI.*?\)/gi, "HDMI")
-             .replace(/Audio Controller/gi, "");
-        return s.trim() || "Audio Output";
-    }
-
-    // Russian words below are PipeWire device descriptions used for icon detection, not UI copy.
-    function sinkIcon(n) {
-        if (!n) return "volume_up";
-        const name = ((n.description || "") + " " + (n.name || "")).toLowerCase();
-        if (name.includes("headphone") || name.includes("headset") || name.includes("наушник")) return "headphones";
-        if (name.includes("hdmi") || name.includes("displayport") || name.includes("tv")) return "tv";
-        if (name.includes("speaker") || name.includes("динамик")) return "speaker";
-        return "volume_up";
-    }
+    function cleanSinkName(n) { return Audio.cleanSinkName(n); }
+    function sinkIcon(n) { return Audio.iconForNode(n); }
 
     implicitHeight: col.implicitHeight + 2 * Theme.px(12)
     radius: Theme.px(18)
@@ -161,7 +145,7 @@ Rectangle {
                     Rectangle {
                         id: chip
                         required property var modelData
-                        readonly property bool current: modelData === Audio.sink
+                        readonly property bool current: Audio.isDefaultSink(modelData)
                         height: Theme.px(24)
                         width: chipRow.implicitWidth + Theme.px(16)
                         radius: height / 2

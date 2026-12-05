@@ -78,7 +78,7 @@ Singleton {
             onLoadFailed: {
                 delete root._capsValues[modelData];
                 root._recalcCaps();
-                rescanTimer.restart();
+                if (!rescanTimer.running) rescanTimer.start();
             }
         }
     }
@@ -91,10 +91,10 @@ Singleton {
         }
     }
 
-    // 200ms async poll (down from 50ms synchronous blocking poll)
+    // 200ms async poll gated on IslandPrefs.liveCapsLock
     Timer {
         interval: 200
-        running: root._capsPaths.length > 0
+        running: IslandPrefs.liveCapsLock && root._capsPaths.length > 0
         repeat: true
         triggeredOnStart: true
         onTriggered: root.pollCaps()
@@ -113,7 +113,7 @@ Singleton {
     Process {
         id: ledScanProc
         running: true
-        command: ["sh", "-c", "ls /sys/class/leds/*::capslock/brightness 2>/dev/null || true"]
+        command: ["sh", "-c", "for f in /sys/class/leds/*::capslock/brightness; do [ -r \"$f\" ] && printf '%s\\n' \"$f\"; done"]
         stdout: StdioCollector {
             onStreamFinished: {
                 const lines = text.trim().split("\n").map(s => s.trim()).filter(s => s.length > 0);
@@ -124,6 +124,7 @@ Singleton {
     }
 
     Process {
+        id: devicesProc
         running: true
         command: ["hyprctl", "devices", "-j"]
         stdout: StdioCollector {
@@ -141,7 +142,9 @@ Singleton {
         target: Hyprland
         function onRawEvent(ev) {
             if (ev.name === "configreloaded") {
-                rescanTimer.restart();
+                if (!rescanTimer.running) rescanTimer.start();
+                devicesProc.running = false;
+                devicesProc.running = true;
                 return;
             }
             if (ev.name === "submap") {
@@ -150,7 +153,8 @@ Singleton {
                 return;
             }
             if (ev.name !== "activelayout") return;
-            const name = ev.data.substring(ev.data.indexOf(",") + 1);
+            const idx = ev.data.lastIndexOf(",");
+            const name = idx >= 0 ? ev.data.substring(idx + 1) : ev.data;
             if (name === "error" || name === root.layout) return;
             root.layout = name;
             root.switched();

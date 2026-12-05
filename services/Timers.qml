@@ -63,12 +63,12 @@ Singleton {
     }
 
     function addSeconds(delta) {
-        if (mode !== "timer") return;
-        totalSec = Math.max(10, Math.min(7200, totalSec + delta));
+        if (mode !== "timer" || typeof delta !== "number" || !isFinite(delta)) return;
+        totalSec = Math.max(10, Math.min(7200, totalSec + Math.round(delta)));
         if (!running) {
             remainSec = totalSec;
         } else {
-            remainSec = Math.max(1, Math.min(7200, remainSec + delta));
+            remainSec = Math.max(1, Math.min(7200, remainSec + Math.round(delta)));
             if (!paused) _endEpochMs = Date.now() + remainSec * 1000;
         }
     }
@@ -108,7 +108,7 @@ Singleton {
     }
 
     function addLap() {
-        if (mode !== "stopwatch" || !running) return;
+        if (mode !== "stopwatch" || !running || paused) return;
         _lapCounter += 1;
         const next = [{ num: _lapCounter, time: fmt(elapsedSec) }].concat(laps);
         laps = next.slice(0, 20);

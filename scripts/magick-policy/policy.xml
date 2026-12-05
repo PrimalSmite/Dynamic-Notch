@@ -1,18 +1,23 @@
 <!--
-  Thumbnail decode cage: clipboard bytes and wallpaper files are untrusted
-  input to ImageMagick. Only plain raster coders may run; delegates, the
-  MVG/MSL/PS/text family and indirect @file reads are the historical RCE
-  vectors and stay off. Activated via MAGICK_CONFIGURE_PATH in
-  cliphist-thumbs.sh and wallpaper-thumbs.sh.
+  Thumbnail decode cage: clipboard bytes are untrusted input to ImageMagick.
+  Only plain raster coders may run; delegates, the MVG/MSL/PS/text family,
+  pipes, and indirect @file reads stay off. Activated via MAGICK_CONFIGURE_PATH
+  in cliphist-thumbs.sh.
 -->
 <policymap>
   <policy domain="delegate" rights="none" pattern="*"/>
   <policy domain="filter" rights="none" pattern="*"/>
+  <policy domain="module" rights="none" pattern="{MSL,URL,VIDEO}"/>
   <policy domain="coder" rights="none" pattern="*"/>
   <policy domain="coder" rights="read | write" pattern="{PNG,JPEG,JPG,GIF,WEBP,BMP,TIFF}"/>
   <policy domain="path" rights="none" pattern="@*"/>
-  <policy domain="resource" name="memory" value="1GiB"/>
-  <policy domain="resource" name="map" value="2GiB"/>
-  <policy domain="resource" name="disk" value="4GiB"/>
-  <policy domain="resource" name="time" value="30"/>
+  <policy domain="path" rights="none" pattern="|*"/>
+  <policy domain="resource" name="width" value="16KP"/>
+  <policy domain="resource" name="height" value="16KP"/>
+  <policy domain="resource" name="area" value="128MP"/>
+  <policy domain="resource" name="list-length" value="1"/>
+  <policy domain="resource" name="memory" value="256MiB"/>
+  <policy domain="resource" name="map" value="512MiB"/>
+  <policy domain="resource" name="disk" value="512MiB"/>
+  <policy domain="resource" name="time" value="5"/>
 </policymap>

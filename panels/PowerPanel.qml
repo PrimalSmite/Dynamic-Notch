@@ -89,15 +89,15 @@ Item {
                             anchors.horizontalCenter: parent.horizontalCenter
                             name: pBtn.modelData.icon
                             size: Theme.px(20)
-                            color: pBtn.isSelected ? "#000000" : "#E2E8E6"
+                            color: pBtn.isSelected ? Theme.textOnAccent : Theme.text
                         }
 
                         Text {
                             anchors.horizontalCenter: parent.horizontalCenter
                             text: pBtn.isArmed ? "Confirm?" : pBtn.modelData.label
-                            color: pBtn.isSelected ? "#000000" : "#D0D7D5"
+                            color: pBtn.isSelected ? Theme.textOnAccent : Theme.text2
                             font.family: Theme.fontFamily
-                            font.pixelSize: Theme.px(11)
+                            font.pixelSize: Theme.fpx(11)
                             font.weight: pBtn.isSelected ? Font.Bold : Font.Medium
                         }
                     }

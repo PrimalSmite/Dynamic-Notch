@@ -18,17 +18,37 @@ Singleton {
     signal openRequested(string panel)
     signal cycleRequested(int delta)
 
+    readonly property var validPanels: [
+        "launcher", "notifications", "mixer", "sysmon", "recorder",
+        "timer", "wallpaper", "clipboard", "notes", "settings", "power",
+        "calendar", "weather", "media"
+    ]
+    readonly property var validSettingsCategories: [
+        "island", "monitors", "look", "animations", "input",
+        "binds", "misc", "apps", "sysinfo", "about"
+    ]
+
     IpcHandler {
         target: "island"
         function toggle() { root.toggleRequested(); }
         function close() { root.closeRequested(); }
-        function open(panel: string) { root.openRequested(panel); }
+        function open(panel: string) {
+            const p = String(panel || "").trim();
+            if (root.validPanels.indexOf(p) === -1) return;
+            root.openRequested(p);
+        }
         function media() { root.openRequested("media"); }
         function mixer() { root.openRequested("mixer"); }
         function nextPanel() { root.cycleRequested(1); }
         function prevPanel() { root.cycleRequested(-1); }
-        function volUp() { Audio.step(0.05); }
-        function volDown() { Audio.step(-0.05); }
+        function volUp() {
+            const s = Math.max(0.01, Math.min(0.25, (HyprConf.volumeStep || 5) / 100));
+            Audio.step(s);
+        }
+        function volDown() {
+            const s = Math.max(0.01, Math.min(0.25, (HyprConf.volumeStep || 5) / 100));
+            Audio.step(-s);
+        }
         function mute() { Audio.toggleMute(); }
         function playPause() { Media.togglePlay(); }
         function nextTrack() { Media.next(); }
@@ -39,9 +59,9 @@ Singleton {
             else Recorder.start("screen");
         }
         function refreshWeather() { Weather.refresh(); }
-        // DEFERRED: askpass is non-functional; see docs/KNOWN-ISSUES.md.
+        // DEFERRED: askpass is non-functional and disabled; see docs/KNOWN-ISSUES.md.
         function askpass(msg: string, actionId: string, replyFile: string) {
-            Auth.openAskpass(msg, actionId, replyFile);
+            console.warn("IslandIpc: askpass is deferred and disabled.");
         }
         function liveStart(id: string, label: string, icon: string, progress: real) {
             LiveActivity.startTask(id, label, icon, progress);
@@ -66,7 +86,11 @@ Singleton {
             SysToggles.screenshotTaken(mode || "region");
         }
         function settingsApp() { HyprConf.toggleWindow("island"); }
-        function openSettingsCategory(cat: string) { HyprConf.openWindow(cat || "island"); }
+        function openSettingsCategory(cat: string) {
+            const c = String(cat || "island").trim();
+            if (root.validSettingsCategories.indexOf(c) === -1) return;
+            HyprConf.openWindow(c);
+        }
         function cycleCpuProfile() { CpuProfile.cycleProfile(1); }
         function setCpuProfile(profile: string) { CpuProfile.setProfile(profile); }
     }

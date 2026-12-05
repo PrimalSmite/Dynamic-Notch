@@ -5,7 +5,7 @@ import qs.services
 import qs.components
 
 // Application launcher panel with integrated engineering calculator and calculation history.
-Item {
+FocusScope {
     id: root
     property var host: null
     property bool wantsKeyboard: true
@@ -22,6 +22,7 @@ Item {
 
     function focusInput() {
         searchInput.forceActiveFocus();
+        focusTimer.restart();
     }
 
     onVisibleChanged: {

@@ -29,7 +29,7 @@ Item {
         Spring {
             spring: 5.2
             damping: 0.48
-            epsilon: 0.005
+            epsilon: 0.02
         }
     }
 
@@ -47,7 +47,8 @@ Item {
     }
 
     Component.onCompleted: {
-        Timers.mode = "timer";
+        if (!Timers.running && Timers.mode !== "timer")
+            Timers.setMode("timer");
         rulerCanvas.requestPaint();
         pointerCanvas.requestPaint();
     }

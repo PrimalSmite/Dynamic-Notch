@@ -50,9 +50,6 @@ post_install() {
       hl.bind("SUPER + S",     notch("open settings"))
       hl.bind("SUPER + Escape", notch("close"))
 
-==> 3. Optional integrated sudo askpass (add to ~/.bashrc or ~/.zshrc):
-      export SUDO_ASKPASS="/usr/bin/dynamic-notch-askpass"
-
 EOF
 }
 

@@ -34,28 +34,54 @@ Item {
 
     function openNote(n) {
         if (!n) return;
+        if (saveDebounce.running) {
+            saveDebounce.stop();
+            saveCurrent();
+        }
         currentTitle = n.title;
         currentPath = n.path;
-        readProc.command = ["cat", n.path];
+        readProc.command = ["cat", "--", n.path];
         readProc.running = true;
     }
 
+    function _ensureNotePath() {
+        if (currentPath) return;
+        const name = "Note_" + Qt.formatDateTime(new Date(), "hhmmss_zzz");
+        currentTitle = name;
+        currentPath = notesDir + "/" + name + ".md";
+    }
+
     function createNote() {
-        const name = "Note_" + Qt.formatDateTime(new Date(), "hhmmss");
+        if (saveDebounce.running) {
+            saveDebounce.stop();
+            saveCurrent();
+        }
+        const name = "Note_" + Qt.formatDateTime(new Date(), "hhmmss_zzz");
         const path = notesDir + "/" + name + ".md";
         currentTitle = name;
         currentPath = path;
+        _loadingContent = true;
         editor.text = "";
-        saveCurrent();
-        refreshList();
+        _loadingContent = false;
+        saveProc.command = [
+            "sh", "-c",
+            "mkdir -p \"$1\" && tmp=\"$3.tmp.$$\" && printf '%s' \"$2\" > \"$tmp\" && mv -f \"$tmp\" \"$3\"",
+            "_", notesDir, "", path
+        ];
+        saveProc.running = false;
+        saveProc.running = true;
         editor.forceActiveFocus();
     }
 
     function deleteCurrent() {
         if (!currentPath) return;
-        Quickshell.execDetached(["rm", "-f", currentPath]);
+        saveDebounce.stop();
+        Quickshell.execDetached(["rm", "-f", "--", currentPath]);
         currentPath = "";
+        currentTitle = "";
+        _loadingContent = true;
         editor.text = "";
+        _loadingContent = false;
         refreshList();
     }
 
@@ -69,9 +95,21 @@ Item {
         ]);
     }
 
+    Component.onDestruction: {
+        if (saveDebounce.running) {
+            saveDebounce.stop();
+            saveCurrent();
+        }
+    }
+
+    Process {
+        id: saveProc
+        onExited: root.refreshList()
+    }
+
     Timer {
         id: saveDebounce
-        interval: 400
+        interval: 250
         onTriggered: root.saveCurrent()
     }
 
@@ -228,6 +266,7 @@ Item {
                         anchors.left: parent.left
                         anchors.verticalCenter: parent.verticalCenter
                         text: root.currentTitle || "Note"
+                        textFormat: Text.PlainText
                         color: Theme.text
                         font.family: Theme.fontFamily
                         font.pixelSize: Theme.px(14)
@@ -283,8 +322,12 @@ Item {
                         cursorDelegate: Caret {}
                         wrapMode: TextEdit.Wrap
                         onTextChanged: {
-                            if (!root._loadingContent)
-                                saveDebounce.restart();
+                            if (!root._loadingContent) {
+                                if (!root.currentPath && editor.text.length > 0)
+                                    root._ensureNotePath();
+                                if (root.currentPath)
+                                    saveDebounce.restart();
+                            }
                         }
 
                         Text {

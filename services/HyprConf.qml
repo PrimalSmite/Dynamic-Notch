@@ -160,37 +160,48 @@ Singleton {
         stdout: StdioCollector {
             onStreamFinished: root.hasLuaConfig = (text.trim() === "1")
         }
+        onExited: initProfileProc.running = true
     }
 
     function _toLuaVal(v) {
         if (typeof v === "boolean") return v ? "true" : "false";
-        if (typeof v === "number") return String(v);
-        return "\"" + String(v).replace(/\\/g, "\\\\").replace(/"/g, "\\\"") + "\"";
+        if (typeof v === "number") return isFinite(v) ? String(v) : "0";
+        return "\"" + String(v)
+            .replace(/\\/g, "\\\\")
+            .replace(/"/g, "\\\"")
+            .replace(/\n/g, "\\n")
+            .replace(/\r/g, "\\r")
+            .replace(/\0/g, "") + "\"";
     }
 
     function _toHyprKeywordVal(v) {
         if (typeof v === "boolean") return v ? "1" : "0";
-        return String(v);
+        return String(v).replace(/[;\r\n\0]/g, " ");
     }
 
     function _applyKeywordMap(map) {
         const keys = Object.keys(map);
         if (keys.length === 0) return;
+        const safeKeyRe = /^[a-zA-Z0-9_:.-]+$/;
         if (hasLuaConfig) {
             const pairs = [];
             for (let i = 0; i < keys.length; i++) {
                 const k = keys[i];
+                if (!safeKeyRe.test(k)) continue;
                 const dotKey = k.replace(/:/g, ".");
                 pairs.push("[\"" + dotKey + "\"] = " + _toLuaVal(map[k]));
             }
-            Quickshell.execDetached(["hyprctl", "-r", "eval", "hl.config({ " + pairs.join(", ") + " })"]);
+            if (pairs.length > 0)
+                Quickshell.execDetached(["hyprctl", "-r", "eval", "hl.config({ " + pairs.join(", ") + " })"]);
         } else {
             const cmds = [];
             for (let i = 0; i < keys.length; i++) {
                 const k = keys[i];
+                if (!safeKeyRe.test(k)) continue;
                 cmds.push("keyword " + k + " " + _toHyprKeywordVal(map[k]));
             }
-            Quickshell.execDetached(["hyprctl", "--batch", cmds.join(" ; ")]);
+            if (cmds.length > 0)
+                Quickshell.execDetached(["hyprctl", "--batch", cmds.join(" ; ")]);
         }
     }
 
@@ -286,7 +297,7 @@ Singleton {
     // ── Persistence: JSON Profile ──
     Process {
         id: initProfileProc
-        running: true
+        running: false
         command: ["sh", "-c", "mkdir -p \"$1\" && if [ ! -f \"$2\" ]; then printf '%s' '{}' > \"$2\"; fi", "sh", root.configDir, root.profilePath]
         onExited: {
             profileFile.path = root.profilePath;
@@ -363,11 +374,13 @@ Singleton {
             "if not os.path.exists(p): sys.exit(0)\n" +
             "with open(p, 'r', encoding='utf-8') as f: txt = f.read()\n" +
             "if not txt.strip(): sys.exit(0)\n" +
+            "def esc_lua(s):\n" +
+            "    return str(s).replace('\\\\', '\\\\\\\\').replace('\"', '\\\\\"').replace('\\n', '\\\\n').replace('\\r', '\\\\r').replace('\\0', '')\n" +
             "changed = False\n" +
             "for k, val in updates.items():\n" +
             "    if isinstance(val, bool): v = 'true' if val else 'false'\n" +
             "    elif isinstance(val, (int, float)): v = str(val)\n" +
-            "    else: v = '\"' + str(val).replace('\\\\', '\\\\\\\\').replace('\"', '\\\\\"') + '\"'\n" +
+            "    else: v = '\"' + esc_lua(val) + '\"'\n" +
             "    pat = re.compile(r'^(\\s*' + re.escape(k) + r'\\s*=\\s*)([^,\\n]+)(,?.*)$', re.M)\n" +
             "    if pat.search(txt):\n" +
             "        txt = pat.sub(lambda m: m.group(1) + v + m.group(3), txt, count=1)\n" +
@@ -392,7 +405,9 @@ Singleton {
         const py =
             "import re, sys, os\n" +
             "p = os.path.expanduser(sys.argv[1])\n" +
-            "lay, opt = sys.argv[2], sys.argv[3]\n" +
+            "def esc_lua(s):\n" +
+            "    return str(s).replace('\\\\', '\\\\\\\\').replace('\"', '\\\\\"').replace('\\n', '\\\\n').replace('\\r', '\\\\r').replace('\\0', '')\n" +
+            "lay, opt = esc_lua(sys.argv[2]), esc_lua(sys.argv[3])\n" +
             "if not os.path.exists(p): sys.exit(0)\n" +
             "with open(p, 'r', encoding='utf-8') as f: txt = f.read()\n" +
             "txt = re.sub(r'^(\\s*kb_layout\\s*=\\s*)\"[^\"]*\"', lambda m: m.group(1) + '\"' + lay + '\"', txt, count=1, flags=re.M)\n" +
@@ -411,12 +426,14 @@ Singleton {
         interval: 250
         repeat: false
         onTriggered: {
-            const fam = root._pendingFontFam;
-            const sz = root._pendingFontSize;
+            const fam = String(root._pendingFontFam || "").replace(/[\r\n"\0]/g, "").trim();
+            const sz = Math.max(8, Math.min(32, Math.round(root._pendingFontSize || 13)));
             if (!fam) return;
             const py =
                 "import os, re, sys, subprocess\n" +
-                "fam, sz, xdg = sys.argv[1], sys.argv[2], sys.argv[3]\n" +
+                "fam = re.sub(r'[\\r\\n\"\\0]', '', sys.argv[1]).strip()\n" +
+                "if not fam: sys.exit(0)\n" +
+                "sz, xdg = sys.argv[2], sys.argv[3]\n" +
                 "font_spec = f'{fam} {sz}'\n" +
                 "for key in ['font-name', 'document-font-name']:\n" +
                 "    subprocess.run(['gsettings', 'set', 'org.gnome.desktop.interface', key, font_spec], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n" +
@@ -424,11 +441,12 @@ Singleton {
                 "    p = os.path.join(xdg, sub)\n" +
                 "    os.makedirs(os.path.dirname(p), exist_ok=True)\n" +
                 "    txt = open(p, encoding='utf-8').read() if os.path.exists(p) else '[Settings]\\n'\n" +
+                "    repl = f'gtk-font-name={font_spec}'\n" +
                 "    if re.search(r'^gtk-font-name\\s*=', txt, re.M):\n" +
-                "        txt = re.sub(r'^gtk-font-name\\s*=.*$', f'gtk-font-name={font_spec}', txt, flags=re.M)\n" +
+                "        txt = re.sub(r'^gtk-font-name\\s*=.*$', lambda _: repl, txt, flags=re.M)\n" +
                 "    else:\n" +
                 "        if '[Settings]' not in txt: txt = '[Settings]\\n' + txt\n" +
-                "        txt = txt.rstrip() + f'\\ngtk-font-name={font_spec}\\n'\n" +
+                "        txt = txt.rstrip() + '\\n' + repl + '\\n'\n" +
                 "    tmp = f'{p}.tmp.{os.getpid()}'\n" +
                 "    open(tmp, 'w', encoding='utf-8').write(txt)\n" +
                 "    os.replace(tmp, p)\n" +
@@ -438,7 +456,8 @@ Singleton {
                 "    txt = open(p, encoding='utf-8').read()\n" +
                 "    qfont = f'\"{fam},{sz},-1,5,400,0,0,0,0,0,0,0,0,0,0,1\"'\n" +
                 "    if re.search(r'^general\\s*=', txt, re.M):\n" +
-                "        txt = re.sub(r'^general\\s*=.*$', f'general={qfont}', txt, flags=re.M)\n" +
+                "        qrepl = f'general={qfont}'\n" +
+                "        txt = re.sub(r'^general\\s*=.*$', lambda _: qrepl, txt, flags=re.M)\n" +
                 "        tmp = f'{p}.tmp.{os.getpid()}'\n" +
                 "        open(tmp, 'w', encoding='utf-8').write(txt)\n" +
                 "        os.replace(tmp, p)\n";
@@ -452,7 +471,30 @@ Singleton {
         sysFontTimer.restart();
     }
 
-    // ── Keybind CRUD (variables.lua + keybinds.lua, atomic) ──
+    // ── Keybind CRUD (variables.lua + keybinds.lua, serialized & atomic) ──
+    property var _keybindWriteQueue: []
+    Process {
+        id: keybindWriteProc
+        onExited: {
+            if (root._keybindWriteQueue.length > 0) {
+                const nextCmd = root._keybindWriteQueue.shift();
+                keybindWriteProc.command = nextCmd;
+                keybindWriteProc.running = true;
+            } else {
+                reloadAndRefreshBindsTimer.restart();
+            }
+        }
+    }
+
+    function _enqueueKeybindWrite(cmd) {
+        if (keybindWriteProc.running) {
+            _keybindWriteQueue.push(cmd);
+        } else {
+            keybindWriteProc.command = cmd;
+            keybindWriteProc.running = true;
+        }
+    }
+
     function addKeybind(keys, cmd) {
         const k = String(keys || "").trim();
         const c = String(cmd || "").trim();
@@ -460,17 +502,18 @@ Singleton {
         const py =
             "import os, sys\n" +
             "p = os.path.expanduser(sys.argv[1])\n" +
-            "k, c = sys.argv[2].replace('\"', '\\\\\"'), sys.argv[3].replace('\"', '\\\\\"')\n" +
+            "def esc_lua(s):\n" +
+            "    return str(s).replace('\\\\', '\\\\\\\\').replace('\"', '\\\\\"').replace('\\n', '\\\\n').replace('\\r', '\\\\r').replace('\\0', '')\n" +
+            "k, c = esc_lua(sys.argv[2]), esc_lua(sys.argv[3])\n" +
             "if not os.path.exists(p): sys.exit(0)\n" +
             "txt = open(p, encoding='utf-8').read()\n" +
             "line = f'hl.bind(\"{k}\", hl.dsp.exec_cmd(\"{c}\"))\\n'\n" +
-            "if not txt.endswith('\\n'): txt += '\\n'\n" +
+            "if txt and not txt.endswith('\\n'): txt += '\\n'\n" +
             "txt += line\n" +
             "tmp = f'{p}.tmp.{os.getpid()}'\n" +
             "open(tmp, 'w', encoding='utf-8').write(txt)\n" +
             "os.replace(tmp, p)\n";
-        Quickshell.execDetached(["python3", "-c", py, hyprDir + "/hyprland/keybinds.lua", k, c]);
-        reloadAndRefreshBindsTimer.restart();
+        _enqueueKeybindWrite(["python3", "-c", py, hyprDir + "/hyprland/keybinds.lua", k, c]);
     }
 
     function editKeybind(item, newKeys, newCmd) {
@@ -489,8 +532,9 @@ Singleton {
                 "import os, sys\n" +
                 "p = os.path.expanduser(sys.argv[1])\n" +
                 "ln = int(sys.argv[2]) - 1\n" +
-                "k = sys.argv[3].replace('\"', '\\\\\"')\n" +
-                "c = sys.argv[4].replace('\"', '\\\\\"')\n" +
+                "def esc_lua(s):\n" +
+                "    return str(s).replace('\\\\', '\\\\\\\\').replace('\"', '\\\\\"').replace('\\n', '\\\\n').replace('\\r', '\\\\r').replace('\\0', '')\n" +
+                "k, c = esc_lua(sys.argv[3]), esc_lua(sys.argv[4])\n" +
                 "is_ipc = sys.argv[5] == '1'\n" +
                 "if not os.path.exists(p): sys.exit(0)\n" +
                 "lines = open(p, encoding='utf-8').readlines()\n" +
@@ -502,8 +546,7 @@ Singleton {
                 "    tmp = f'{p}.tmp.{os.getpid()}'\n" +
                 "    open(tmp, 'w', encoding='utf-8').writelines(lines)\n" +
                 "    os.replace(tmp, p)\n";
-            Quickshell.execDetached(["python3", "-c", py, hyprDir + "/hyprland/keybinds.lua", String(item.lineNo), k, c, isIpc ? "1" : "0"]);
-            reloadAndRefreshBindsTimer.restart();
+            _enqueueKeybindWrite(["python3", "-c", py, hyprDir + "/hyprland/keybinds.lua", String(item.lineNo), k, c, isIpc ? "1" : "0"]);
         }
     }
 
@@ -526,14 +569,13 @@ Singleton {
                 "    tmp = f'{p}.tmp.{os.getpid()}'\n" +
                 "    open(tmp, 'w', encoding='utf-8').writelines(lines)\n" +
                 "    os.replace(tmp, p)\n";
-            Quickshell.execDetached(["python3", "-c", py, hyprDir + "/hyprland/keybinds.lua", String(item.lineNo)]);
-            reloadAndRefreshBindsTimer.restart();
+            _enqueueKeybindWrite(["python3", "-c", py, hyprDir + "/hyprland/keybinds.lua", String(item.lineNo)]);
         }
     }
 
     Timer {
         id: reloadAndRefreshBindsTimer
-        interval: 250
+        interval: 120
         repeat: false
         onTriggered: {
             Quickshell.execDetached(["hyprctl", "reload"]);
@@ -548,17 +590,21 @@ Singleton {
             "p = os.path.expanduser(sys.argv[1])\n" +
             "cfg = json.loads(sys.argv[2])\n" +
             "if not os.path.exists(p): sys.exit(0)\n" +
+            "def esc_lua(s):\n" +
+            "    return str(s).replace('\\\\', '\\\\\\\\').replace('\"', '\\\\\"').replace('\\n', '\\\\n').replace('\\r', '\\\\r').replace('\\0', '')\n" +
             "with open(p, 'r', encoding='utf-8') as f: txt = f.read()\n" +
+            "name_esc = esc_lua(cfg['name'])\n" +
             "block = 'hl.monitor({\\n'\n" +
-            "block += f'    output = \"{cfg[\"name\"]}\",\\n'\n" +
+            "block += f'    output = \"{name_esc}\",\\n'\n" +
             "block += f'    disabled = {\"true\" if cfg.get(\"disabled\") else \"false\"},\\n'\n" +
             "if not cfg.get('disabled'):\n" +
-            "    if cfg.get('mode'): block += f'    mode = \"{cfg[\"mode\"]}\",\\n'\n" +
-            "    if cfg.get('position'): block += f'    position = \"{cfg[\"position\"]}\",\\n'\n" +
-            "    if cfg.get('scale') is not None: block += f'    scale = {cfg[\"scale\"]},\\n'\n" +
+            "    if cfg.get('mode'): block += f'    mode = \"{esc_lua(cfg[\"mode\"])}\",\\n'\n" +
+            "    if cfg.get('position'): block += f'    position = \"{esc_lua(cfg[\"position\"])}\",\\n'\n" +
+            "    if cfg.get('scale') is not None: block += f'    scale = {float(cfg[\"scale\"])},\\n'\n" +
+            "    if cfg.get('transform') is not None and int(cfg['transform']) != 0: block += f'    transform = {int(cfg[\"transform\"])},\\n'\n" +
             "    if cfg.get('bitdepth') is not None: block += f'    bitdepth = {int(cfg[\"bitdepth\"])},\\n'\n" +
             "    if cfg.get('vrr') is not None: block += f'    vrr = {int(cfg[\"vrr\"])},\\n'\n" +
-            "    if cfg.get('cm'): block += f'    cm = \"{cfg[\"cm\"]}\",\\n'\n" +
+            "    if cfg.get('cm'): block += f'    cm = \"{esc_lua(cfg[\"cm\"])}\",\\n'\n" +
             "    if cfg.get('sdrbrightness') is not None: block += f'    sdrbrightness = {float(cfg[\"sdrbrightness\"]):.2f},\\n'\n" +
             "    if cfg.get('sdrsaturation') is not None: block += f'    sdrsaturation = {float(cfg[\"sdrsaturation\"]):.2f},\\n'\n" +
             "    if cfg.get('sdr_min_luminance') is not None: block += f'    sdr_min_luminance = {float(cfg[\"sdr_min_luminance\"]):.3g},\\n'\n" +
@@ -567,9 +613,9 @@ Singleton {
             "    if cfg.get('max_luminance') is not None and int(round(cfg['max_luminance'])) >= 0: block += f'    max_luminance = {int(round(cfg[\"max_luminance\"]))},\\n'\n" +
             "    if cfg.get('max_avg_luminance') is not None and int(round(cfg['max_avg_luminance'])) >= 0: block += f'    max_avg_luminance = {int(round(cfg[\"max_avg_luminance\"]))},\\n'\n" +
             "block += '})'\n" +
-            "pat = re.compile(r'hl\\.monitor\\(\\{[^}]*output\\s*=\\s*\"' + re.escape(cfg['name']) + r'\"[^}]*\\}\\)', re.S)\n" +
+            "pat = re.compile(r'hl\\.monitor\\(\\{[^}]*output\\s*=\\s*\"' + re.escape(name_esc) + r'\"[^}]*\\}\\)', re.S)\n" +
             "if pat.search(txt):\n" +
-            "    new_txt = pat.sub(block, txt, count=1)\n" +
+            "    new_txt = pat.sub(lambda _: block, txt, count=1)\n" +
             "    if new_txt == txt: sys.exit(0)\n" +
             "    was_disabled = False\n" +
             "    try:\n" +
@@ -655,7 +701,7 @@ Singleton {
             "        om = re.search(r'output\\s*=\\s*\"([^\"]+)\"', blk)\n" +
             "        if not om: continue\n" +
             "        cfg = {}\n" +
-            "        for k in ['bitdepth','vrr','sdrbrightness','sdrsaturation','sdr_min_luminance','sdr_max_luminance','min_luminance','max_luminance','max_avg_luminance','scale']:\n" +
+            "        for k in ['bitdepth','vrr','transform','sdrbrightness','sdrsaturation','sdr_min_luminance','sdr_max_luminance','min_luminance','max_luminance','max_avg_luminance','scale']:\n" +
             "            nm = re.search(r'\\b' + k + r'\\s*=\\s*([0-9.]+)', blk)\n" +
             "            if nm: cfg[k] = float(nm.group(1)) if '.' in nm.group(1) else int(nm.group(1))\n" +
             "        cm = re.search(r'\\bcm\\s*=\\s*\"([^\"]+)\"', blk)\n" +

@@ -8,13 +8,13 @@ import qs.services
 // Run: qs -p /path/to/this/folder (or copy to ~/.config/quickshell)
 ShellRoot {
     Variants {
-        model: (Wallpapers.active && Wallpapers.currentWall !== "") ? Quickshell.screens : []
+        model: (Wallpapers.active && Wallpapers.currentWall !== "" && !Wallpapers.externalDaemonActive) ? Quickshell.screens : []
         PanelWindow {
             id: bgWin
             required property ShellScreen modelData
             screen: modelData
             visible: true
-            color: "#000000"
+            color: Theme.bg
 
             anchors {
                 top: true
@@ -29,9 +29,16 @@ ShellRoot {
             mask: Region {}
 
             readonly property string targetSource: Wallpapers.fileUrl(Wallpapers.currentWall)
+            readonly property size physSize: modelData
+                ? Qt.size(Math.round(modelData.width * (modelData.devicePixelRatio || 1)),
+                          Math.round(modelData.height * (modelData.devicePixelRatio || 1)))
+                : Qt.size(0, 0)
 
             onTargetSourceChanged: {
                 if (!targetSource) return;
+                if (fadeAnim.running && frontImg.opacity > 0.4 && frontImg.source !== "") {
+                    backImg.source = frontImg.source;
+                }
                 fadeAnim.stop();
                 frontImg.opacity = 0;
                 frontImg.scale = 1.03;
@@ -54,7 +61,7 @@ ShellRoot {
                 fillMode: Image.PreserveAspectCrop
                 asynchronous: true
                 cache: false
-                sourceSize: modelData ? Qt.size(modelData.width, modelData.height) : undefined
+                sourceSize: physSize.width > 0 ? physSize : undefined
             }
 
             Image {
@@ -63,7 +70,7 @@ ShellRoot {
                 fillMode: Image.PreserveAspectCrop
                 asynchronous: true
                 cache: false
-                sourceSize: modelData ? Qt.size(modelData.width, modelData.height) : undefined
+                sourceSize: physSize.width > 0 ? physSize : undefined
                 opacity: 0
                 scale: 1.03
 

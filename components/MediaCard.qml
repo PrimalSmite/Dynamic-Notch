@@ -28,33 +28,23 @@ Rectangle {
 
     Behavior on implicitHeight { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
 
-    Component.onCompleted: Media.activeConsumers++
-    Component.onDestruction: Media.activeConsumers--
-
-    function cleanSinkName(n) {
-        if (!n) return "Audio Output";
-        let s = n.description || n.nickname || n.name || "";
-        s = s.replace(/\s+(Analog|Digital)\s+Stereo.*$/i, "")
-             .replace(/\s+IEC958.*$/i, "")
-             .replace(/\s*\([^)]*Controller[^)]*\)/gi, "")
-             .trim();
-        return s || "Audio Output";
+    property bool _consumerRegistered: false
+    function _syncConsumer(active) {
+        if (active && !_consumerRegistered) {
+            _consumerRegistered = true;
+            Media.activeConsumers++;
+        } else if (!active && _consumerRegistered) {
+            _consumerRegistered = false;
+            Media.activeConsumers = Math.max(0, Media.activeConsumers - 1);
+        }
     }
+    onVisibleChanged: _syncConsumer(visible)
+    Component.onCompleted: _syncConsumer(visible)
+    Component.onDestruction: _syncConsumer(false)
 
-    function sinkIcon(n) {
-        if (!n) return "volume_up";
-        const name = ((n.description || "") + " " + (n.name || "")).toLowerCase();
-        if (name.indexOf("headphone") !== -1 || name.indexOf("headset") !== -1 || name.indexOf("buds") !== -1)
-            return "headphones";
-        if (name.indexOf("hdmi") !== -1 || name.indexOf("displayport") !== -1 || name.indexOf("tv") !== -1)
-            return "tv";
-        return "speaker";
-    }
-
-    function isDefaultSink(n) {
-        if (!n || !Audio.sink) return false;
-        return n.id === Audio.sink.id || n.name === Audio.sink.name;
-    }
+    function cleanSinkName(n) { return Audio.cleanSinkName(n); }
+    function sinkIcon(n) { return Audio.iconForNode(n); }
+    function isDefaultSink(n) { return Audio.isDefaultSink(n); }
 
     MouseArea {
         anchors.fill: parent
@@ -97,7 +87,7 @@ Rectangle {
                     cache: true
                     fillMode: Image.PreserveAspectCrop
                     asynchronous: true
-                    sourceSize: Qt.size(112, 112)
+                    sourceSize: Qt.size(Theme.px(112), Theme.px(112))
                     visible: status === Image.Ready && source !== ""
                 }
             }
@@ -113,20 +103,22 @@ Rectangle {
                 Text {
                     width: parent.width
                     elide: Text.ElideRight
+                    textFormat: Text.PlainText
                     text: Media.trackTitle !== "" ? Media.trackTitle : ((root.player && root.player.trackTitle) ? root.player.trackTitle : "No media playing")
-                    color: "#FFFFFF"
+                    color: Theme.text
                     font.family: Theme.fontFamily
-                    font.pixelSize: Theme.px(14)
+                    font.pixelSize: Theme.fpx(14)
                     font.weight: Font.Bold
                 }
 
                 Text {
                     width: parent.width
                     elide: Text.ElideRight
+                    textFormat: Text.PlainText
                     text: Media.trackArtist !== "" ? Media.trackArtist : (root.player ? (root.player.trackArtist || root.player.identity) : "")
                     color: Qt.rgba(1, 1, 1, 0.58)
                     font.family: Theme.fontFamily
-                    font.pixelSize: Theme.px(12)
+                    font.pixelSize: Theme.fpx(12)
                 }
             }
 

@@ -66,11 +66,11 @@ Singleton {
         running: true
         command: [
             "sh", "-c",
-            "for h in /sys/class/hwmon/hwmon*; do " +
-            "  case $(cat \"$h/name\" 2>/dev/null) in " +
-            "    k10temp|coretemp|zenpower|cpu_thermal|acpitz|thinkpad|dell_smm|nct6775|it87) " +
-            "      [ -r \"$h/temp1_input\" ] && { echo \"$h/temp1_input\"; exit; } ;; " +
-            "  esac; " +
+            "for grp in 'coretemp k10temp zenpower zenergy cpu_thermal' 'acpitz thinkpad dell_smm nct6775 it87'; do " +
+            "  for h in /sys/class/hwmon/hwmon*; do " +
+            "    n=$(cat \"$h/name\" 2>/dev/null); " +
+            "    case \" $grp \" in *\" $n \"*) [ -r \"$h/temp1_input\" ] && { echo \"$h/temp1_input\"; exit; } ;; esac; " +
+            "  done; " +
             "done; " +
             "for z in /sys/class/thermal/thermal_zone*; do " +
             "  [ -r \"$z/temp\" ] && { echo \"$z/temp\"; exit; }; " +
@@ -104,7 +104,7 @@ Singleton {
     function _parseStat(raw) {
         const firstLine = (raw || "").split("\n")[0];
         if (!firstLine) return;
-        const f = firstLine.trim().split(/\s+/).slice(1).map(Number);
+        const f = firstLine.trim().split(/\s+/).slice(1, 9).map(Number);
         if (f.length >= 4) {
             const idle = f[3] + (f[4] || 0);
             const total = f.reduce((a, b) => a + b, 0);
@@ -118,15 +118,17 @@ Singleton {
                     _highCpuStreak = 0;
                     highLoadAlert = false;
                 }
-                let hist = cpuHistory.slice();
-                if (root._firstHistorySample) {
-                    root._firstHistorySample = false;
-                    hist = Array(30).fill(cpu);
-                } else {
-                    hist.shift();
-                    hist.push(cpu);
+                if (root.activeClients > 0 || root._firstHistorySample) {
+                    let hist = cpuHistory.slice();
+                    if (root._firstHistorySample) {
+                        root._firstHistorySample = false;
+                        hist = Array(30).fill(cpu);
+                    } else {
+                        hist.shift();
+                        hist.push(cpu);
+                    }
+                    cpuHistory = hist;
                 }
-                cpuHistory = hist;
             }
             _prevTotal = total;
             _prevIdle = idle;
@@ -179,20 +181,23 @@ Singleton {
     }
 
     property int _uptimeCounter: 0
+    readonly property bool _needsNet: activeClients > 0 || IslandPrefs.compactWidget === "net"
+    readonly property bool _needsCpuOrAlert: activeClients > 0 || IslandPrefs.compactWidget === "cpu" || IslandPrefs.liveThermalAlert
 
     function update() {
-        statF.reload();
-        memF.reload();
-        netF.reload();
+        if (_needsCpuOrAlert) {
+            statF.reload();
+            memF.reload();
+            if (_tempPath !== "") tempF.reload();
+        }
+        if (_needsNet) {
+            netF.reload();
+        }
 
         // Uptime changes with minute resolution, refresh every 30 seconds (15 ticks of 2s)
         if (++_uptimeCounter >= 15 || uptime === "") {
             _uptimeCounter = 0;
             upF.reload();
-        }
-
-        if (_tempPath !== "") {
-            tempF.reload();
         }
     }
 
@@ -232,7 +237,7 @@ Singleton {
             "FNR == 1 { " +
             "  if (match($0, /^[0-9]+ \\(.*\\) [^ ]+/)) { " +
             "    pid = $1; s = $0; sub(/^[0-9]+ \\(/, \"\", s); rest = s; sub(/^.*\\) /, \"\", rest); " +
-            "    comm = substr(s, 1, length(s) - length(rest) - 2); " +
+            "    comm = substr(s, 1, length(s) - length(rest) - 2); gsub(/\\t/, \" \", comm); " +
             "    split(rest, f, \" \"); ticks = f[12] + f[13]; rss_kb = f[22] * pgkb; " +
             "    if (ticks > 0 || rss_kb > 4096) printf \"P\\t%s\\t%s\\t%.0f\\t%.0f\\n\", pid, comm, ticks, rss_kb " +
             "  } " +
@@ -322,8 +327,8 @@ Singleton {
 
     Timer {
         id: updateTimer
-        interval: 2000
-        running: true
+        interval: (root.activeClients > 0 || IslandPrefs.compactWidget === "cpu" || IslandPrefs.compactWidget === "net") ? 2000 : 5000
+        running: root._needsNet || root._needsCpuOrAlert
         repeat: true
         triggeredOnStart: true
         onTriggered: root.update()

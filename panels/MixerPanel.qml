@@ -37,7 +37,7 @@ Item {
     readonly property real sourceVol: sourceReady ? defaultSource.audio.volume : 0
     readonly property bool sourceMuted: Audio.micMuted
 
-    readonly property var streams: Pipewire.nodes.values.filter(n => n.isStream && n.isSink && n.audio)
+    readonly property var streams: Pipewire.nodes ? Pipewire.nodes.values.filter(n => n && n.isStream && n.isSink && n.audio) : []
 
     PwObjectTracker {
         objects: (root.defaultSource ? [root.defaultSource] : []).concat(root.streams)

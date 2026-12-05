@@ -42,7 +42,6 @@ FloatingWindow {
  property string activeCat: HyprConf.activeCategory
  property var navHistory: [HyprConf.activeCategory]
  property int navIndex: 0
- property real brightness: 0.8
  property var allFonts: []
  property string fontSearch: ""
  property bool fontPickerExpanded: false
@@ -52,6 +51,15 @@ FloatingWindow {
  property string newBindKeys: ""
  property string newBindCmd: ""
  property int selectedMonitorIdx: 0
+
+ Connections {
+  target: HyprConf
+  function onMonitorsChanged() {
+   if (HyprConf.monitors && win.selectedMonitorIdx >= HyprConf.monitors.length) {
+    win.selectedMonitorIdx = Math.max(0, HyprConf.monitors.length - 1);
+   }
+  }
+ }
 
  // Selected monitor HDR & display draft state
  readonly property var selectedMon: (HyprConf.monitors && HyprConf.monitors.length > selectedMonitorIdx)
@@ -310,6 +318,7 @@ FloatingWindow {
  }
 
  Component.onCompleted: {
+ Brightness.ensureInit();
  HyprConf.refreshAll();
  syncMonitorDraft(selectedMonitorIdx);
  }
@@ -343,25 +352,6 @@ FloatingWindow {
  }
  rest.sort();
  allFonts = list.concat(rest);
- }
-
- Timer {
- id: brightDebounce
- interval: 120
- onTriggered: {
- const val = Math.round(win.brightness * 100);
- Quickshell.execDetached([
- "sh", "-c",
- "if [ -n \"$(ls -A /sys/class/backlight 2>/dev/null)\" ] && command -v brightnessctl >/dev/null 2>&1; then " +
- " brightnessctl -c backlight set " + val + "% >/dev/null 2>&1; " +
- "fi; " +
- "if command -v ddcutil >/dev/null 2>&1; then " +
- " for b in $(ddcutil detect --brief 2>/dev/null | sed -n 's/.*\\/dev\\/i2c-\\([0-9]*\\).*/\\1/p'); do " +
- " ddcutil --bus \"$b\" --noverify --sleep-multiplier .1 setvcp 10 " + val + " >/dev/null 2>&1 & " +
- " done; " +
- "fi"
- ]);
- }
  }
 
  // ── Reusable Reference-Style Monochrome Components ──
@@ -1320,10 +1310,10 @@ FloatingWindow {
  title: "Brightness & Night Light"
  SliderRow {
  label: "Display Brightness"
- valueText: Math.round(win.brightness * 100) + "%"
+ valueText: Math.round(Brightness.level * 100) + "%"
  minVal: 0.05; maxVal: 1.0; stepSize: 0.05; tickCount: 10
- currentVal: win.brightness
- onValueMoved: v => { win.brightness = v; brightDebounce.restart(); }
+ currentVal: Brightness.level
+ onValueMoved: v => Brightness.setLevel(v)
  }
  RowDivider {}
  ToggleRow {
@@ -1961,9 +1951,14 @@ FloatingWindow {
  color: win.textPrimary
  font.family: Theme.monoFamily
  font.pixelSize: Theme.fpx(11)
+ Connections {
+ target: HyprConf
+ function onKbLayoutChanged() { if (!kbLayEdit.activeFocus) kbLayEdit.text = HyprConf.kbLayout; }
+ }
  onEditingFinished: {
  const v = text.trim();
  if (v) HyprConf.setKeyboardConfig(v, HyprConf.kbOptions);
+ else text = HyprConf.kbLayout;
  }
  }
  }
@@ -2039,6 +2034,10 @@ FloatingWindow {
  color: win.textPrimary
  font.family: Theme.monoFamily
  font.pixelSize: Theme.fpx(10.5)
+ Connections {
+ target: HyprConf
+ function onKbOptionsChanged() { if (!kbOptEdit.activeFocus) kbOptEdit.text = HyprConf.kbOptions; }
+ }
  onEditingFinished: HyprConf.setKeyboardConfig(HyprConf.kbLayout, text.trim())
  }
  }
@@ -2060,7 +2059,11 @@ FloatingWindow {
  width: (parent.width - Theme.px(20)) / 5
  label: modelData.name
  active: (HyprConf.kbOptions || "").indexOf(modelData.opt) !== -1
- onClicked: HyprConf.setKeyboardConfig(HyprConf.kbLayout, modelData.opt)
+ onClicked: {
+ const existing = (HyprConf.kbOptions || "").split(",").map(s => s.trim()).filter(s => s.length > 0 && !s.startsWith("grp:"));
+ existing.unshift(modelData.opt);
+ HyprConf.setKeyboardConfig(HyprConf.kbLayout, existing.join(","));
+ }
  }
  }
  }
@@ -2149,11 +2152,11 @@ FloatingWindow {
  title: "Default Apps (variables.lua)"
  Repeater {
  model: [
- { label: "Terminal", key: "terminal", val: HyprConf.appTerminal },
- { label: "Browser", key: "browser", val: HyprConf.appBrowser },
- { label: "Code Editor", key: "editor", val: HyprConf.appEditor },
- { label: "File Manager", key: "fileExplorer", val: HyprConf.appFileExplorer },
- { label: "Audio Mixer", key: "audioSettings", val: HyprConf.appAudioSettings }
+ { label: "Terminal", key: "terminal", prop: "appTerminal" },
+ { label: "Browser", key: "browser", prop: "appBrowser" },
+ { label: "Code Editor", key: "editor", prop: "appEditor" },
+ { label: "File Manager", key: "fileExplorer", prop: "appFileExplorer" },
+ { label: "Audio Mixer", key: "audioSettings", prop: "appAudioSettings" }
  ]
  Column {
  required property var modelData
@@ -2181,13 +2184,14 @@ FloatingWindow {
  radius: Theme.px(7)
  color: win.bgControl
  border.width: 1
- border.color: win.borderControl
+ border.color: appEdit.activeFocus ? win.accentWhite : win.borderControl
  TextInput {
+ id: appEdit
  anchors.fill: parent
  anchors.leftMargin: Theme.px(10)
  anchors.rightMargin: Theme.px(10)
  verticalAlignment: TextInput.AlignVCenter
- text: modelData.val
+ text: HyprConf[modelData.prop] || ""
  color: win.textPrimary
  font.family: Theme.monoFamily
  font.pixelSize: Theme.fpx(11)
@@ -2403,6 +2407,7 @@ FloatingWindow {
  spacing: Theme.px(1)
 
  Text {
+ textFormat: Text.PlainText
  text: modelData.label || ""
  color: win.textPrimary
  font.family: Theme.fontFamily
@@ -2411,6 +2416,7 @@ FloatingWindow {
  width: parent.width
  }
  Text {
+ textFormat: Text.PlainText
  text: modelData.category
  color: win.textMuted
  font.family: Theme.fontFamily
@@ -2449,6 +2455,8 @@ FloatingWindow {
  const v = text.trim();
  if (v && v !== modelData.keys) {
  HyprConf.editKeybind(modelData, v, modelData.cmd);
+ } else if (!v) {
+ text = modelData.keys || "";
  }
  }
  }
@@ -2605,7 +2613,7 @@ FloatingWindow {
  Text {
  anchors.right: parent.right; anchors.rightMargin: Theme.px(14)
  anchors.verticalCenter: parent.verticalCenter
- text: (Quickshell.env("USER") || "user") + " @ " + (Quickshell.env("HOSTNAME") || "linux")
+ text: (Quickshell.env("USER") || "user") + " @ " + Paths.hostname
  color: win.textSecondary; font.family: Theme.monoFamily; font.pixelSize: Theme.fpx(11)
  }
  }

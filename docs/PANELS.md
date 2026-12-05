@@ -92,7 +92,7 @@ Do not rename or break these properties/signals — `Island.qml`, panels, and Li
 - `Clock`: shared tick for all clock consumers.
 - `HyprConf`: `windowOpen`, `activeCategory`, `openWindow(category)`, `toggleWindow(category)`, `closeWindow()`; Hyprland options/monitors/keybinds sync.
 - `Auth`: **deferred/non-functional**. Do not depend on it.
-- `Wallpapers`, `Calculator`, `Spectrum`, `Theme`.
+- `Wallpapers`, `Calculator`, `Spectrum`, `Theme`, `Brightness`, `Paths`.
 
 ## Persistence
 

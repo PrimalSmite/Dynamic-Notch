@@ -169,11 +169,15 @@ Singleton {
         property int safeBitrate: 30000
         property bool isRegion: false
         onExited: (code) => {
+            if (root._abortPending) {
+                root._abortPending = false;
+                return;
+            }
             if (code !== 0) {
                 root.statusError = "Cannot create recordings directory";
                 return;
             }
-            const ts = Qt.formatDateTime(new Date(), "yyyy-MM-dd_HH-mm-ss");
+            const ts = Qt.formatDateTime(new Date(), "yyyy-MM-dd_HH-mm-ss_zzz");
             const out = root.outDir + "/rec_" + ts + ".mp4";
             root.lastFile = out;
 
@@ -208,6 +212,8 @@ Singleton {
         }
     }
 
+    property bool _abortPending: false
+
     function stop() {
         if (counting) {
             _cancelCountdown();
@@ -216,6 +222,10 @@ Singleton {
         if (selectingRegion) {
             slurpProc.running = false;
             selectingRegion = false;
+            return;
+        }
+        if (mkdirProc.running) {
+            _abortPending = true;
             return;
         }
         if (!recording) return;
@@ -248,7 +258,7 @@ Singleton {
     // Important: </dev/null is required because non-TTY stdin makes slurp wait for rectangle list from stdin and hang.
     Process {
         id: slurpProc
-        command: ["sh", "-c", "command -v slurp >/dev/null 2>&1 || exit 127; sleep 0.15 && slurp -f '%Wx%H+%x+%y' </dev/null 2>/dev/null"]
+        command: ["sh", "-c", "command -v slurp >/dev/null 2>&1 || exit 127; sleep 0.15 && exec slurp -f '%Wx%H+%x+%y' </dev/null 2>/dev/null"]
         stdout: StdioCollector {
             onStreamFinished: {
                 root.selectingRegion = false;
@@ -280,7 +290,7 @@ Singleton {
             const durS = wasElapsed % 60;
             const durText = durM + ":" + (durS < 10 ? "0" : "") + durS;
             root.recording = false;
-            if ((code === 0 || code === 130) && wasElapsed >= 1 && root.lastFile) {
+            if ((code === 0 || code === 130) && root.lastFile) {
                 root.lastSavedDuration = durText;
                 root.recordingSaved(root.lastFile, durText);
             } else if (code !== 0 && code !== 130) {

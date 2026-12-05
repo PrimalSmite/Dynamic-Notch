@@ -188,8 +188,11 @@ Item {
                             sourceSize: Qt.size(Theme.px(80), Theme.px(80))
                             source: {
                                 const n = card.modelData;
-                                if (n.image) return n.image;
-                                if (n.appIcon) return n.appIcon.indexOf("/") >= 0 ? n.appIcon : Quickshell.iconPath(n.appIcon, true);
+                                if (n.image && Paths.isLocalMediaUrl(n.image)) return Paths.fileUrl(n.image);
+                                if (n.appIcon) {
+                                    if (/^https?:\/\//i.test(n.appIcon)) return "";
+                                    return n.appIcon.indexOf("/") >= 0 ? Paths.fileUrl(n.appIcon) : Quickshell.iconPath(n.appIcon, true);
+                                }
                                 return "";
                             }
                         }
@@ -206,10 +209,11 @@ Item {
                             Text {
                                 width: parent.width - Theme.px(70) - (card.modelData.read ? 0 : Theme.px(12))
                                 elide: Text.ElideRight
+                                textFormat: Text.PlainText
                                 text: card.modelData.summary
                                 color: Theme.text
                                 font.family: Theme.fontFamily
-                                font.pixelSize: Theme.px(13)
+                                font.pixelSize: Theme.fpx(13)
                                 font.weight: card.modelData.read ? Font.Normal : Font.DemiBold
                             }
                             Rectangle {
@@ -222,7 +226,7 @@ Item {
                                 text: Notifs.timeAgo(card.modelData.time)
                                 color: Theme.text3
                                 font.family: Theme.fontFamily
-                                font.pixelSize: Theme.px(10)
+                                font.pixelSize: Theme.fpx(10)
                             }
                         }
 
@@ -230,10 +234,11 @@ Item {
                             width: parent.width
                             elide: Text.ElideRight
                             maximumLineCount: 1
-                            text: (card.modelData.body || card.modelData.appName).replace(/<[^>]*>/g, "")
+                            textFormat: Text.PlainText
+                            text: card.modelData.body || card.modelData.appName
                             color: Theme.text2
                             font.family: Theme.fontFamily
-                            font.pixelSize: Theme.px(11)
+                            font.pixelSize: Theme.fpx(11)
                         }
                     }
 

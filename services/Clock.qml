@@ -8,7 +8,11 @@ Singleton {
 
     readonly property var date: sysClock.date
     readonly property string timeText: Qt.formatTime(sysClock.date, IslandPrefs.showSeconds ? "HH:mm:ss" : "HH:mm")
-    readonly property string dateText: sysClock.date.toLocaleDateString(Qt.locale("en_US"), "ddd d MMM").replace(/\./g, "").toUpperCase()
+    readonly property string _dayKey: Qt.formatDate(sysClock.date, "yyyy-MM-dd")
+    readonly property string dateText: {
+        void _dayKey;
+        return sysClock.date.toLocaleDateString(Qt.locale("en_US"), "ddd d MMM").replace(/\./g, "").toUpperCase();
+    }
 
     SystemClock {
         id: sysClock

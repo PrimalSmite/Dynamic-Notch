@@ -122,8 +122,19 @@ Singleton {
         }
     }
 
+    Timer {
+        id: saveTimer
+        interval: 250
+        repeat: false
+        onTriggered: root._writeDisk()
+    }
+
     function save() {
         root._dirty = true;
+        saveTimer.restart();
+    }
+
+    function _writeDisk() {
         const data = {
             showSeconds: root.showSeconds,
             compactWidget: root.compactWidget,
@@ -195,8 +206,26 @@ Singleton {
     }
 
     function setFontFamily(ff) {
-        if (typeof ff !== "string" || ff.trim().length === 0) return;
-        root.fontFamily = ff;
+        if (typeof ff !== "string") return;
+        const clean = ff.replace(/[\r\n"]/g, "").trim();
+        if (!clean) return;
+        root.fontFamily = clean;
+        save();
+    }
+
+    function setRimGlowMode(mode) {
+        if (mode === "off") {
+            root.liveAmbientGlow = false;
+            root.ambientGlowFull = false;
+        } else if (mode === "bottom" || mode === "partial") {
+            root.liveAmbientGlow = true;
+            root.ambientGlowFull = false;
+        } else if (mode === "full") {
+            root.liveAmbientGlow = true;
+            root.ambientGlowFull = true;
+        } else {
+            return;
+        }
         save();
     }
 

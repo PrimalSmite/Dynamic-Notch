@@ -43,12 +43,15 @@ Singleton {
         }
     }
 
+    property bool _restartingNight: false
+
     // Debounced hyprsunset launcher to avoid Wayland gamma-control race when restarting or dragging slider
     Timer {
         id: nightApplyTimer
         interval: 120
         onTriggered: {
             if (!root.nightLight || !root.hasHyprsunset) return;
+            root._restartingNight = true;
             nightRestartProc.running = false;
             nightRestartProc.command = [
                 "sh", "-c",
@@ -56,12 +59,14 @@ Singleton {
                 "_", String(root.nightTemp)
             ];
             nightRestartProc.running = true;
+            root._restartingNight = false;
         }
     }
 
     Process {
         id: nightRestartProc
         onExited: (code) => {
+            if (root._restartingNight) return;
             if (code !== 0 && root.nightLight) {
                 // Only clear if hyprsunset actually failed to stay running
                 nightCheckProc.running = false;
@@ -209,7 +214,13 @@ Singleton {
         if (screenshotProc.running) return;
         Clipboard.suppressCopied(2500);
         screenshotProc.modeName = "region";
-        screenshotProc.command = ["sh", "-c", "sleep 0.25 && REG=$(slurp </dev/null) && [ -n \"$REG\" ] && grim -g \"$REG\" - | wl-copy"];
+        screenshotProc.command = [
+            "sh", "-c",
+            "command -v grim >/dev/null 2>&1 && command -v slurp >/dev/null 2>&1 && command -v wl-copy >/dev/null 2>&1 || exit 127; " +
+            "sleep 0.25 && REG=$(slurp </dev/null) && [ -n \"$REG\" ] || exit 1; " +
+            "tmp=$(mktemp) || exit 1; trap 'rm -f -- \"$tmp\"' EXIT; " +
+            "grim -g \"$REG\" -- \"$tmp\" && [ -s \"$tmp\" ] && wl-copy < \"$tmp\""
+        ];
         screenshotProc.running = true;
     }
 
@@ -217,7 +228,12 @@ Singleton {
         if (screenshotProc.running) return;
         Clipboard.suppressCopied(2500);
         screenshotProc.modeName = "full";
-        screenshotProc.command = ["sh", "-c", "sleep 0.25 && grim - | wl-copy"];
+        screenshotProc.command = [
+            "sh", "-c",
+            "command -v grim >/dev/null 2>&1 && command -v wl-copy >/dev/null 2>&1 || exit 127; " +
+            "sleep 0.25; tmp=$(mktemp) || exit 1; trap 'rm -f -- \"$tmp\"' EXIT; " +
+            "grim -- \"$tmp\" && [ -s \"$tmp\" ] && wl-copy < \"$tmp\""
+        ];
         screenshotProc.running = true;
     }
 }

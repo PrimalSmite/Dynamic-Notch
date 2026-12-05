@@ -33,11 +33,22 @@ Singleton {
         }
     }
 
+    function _cleanBody(raw) {
+        if (!raw) return "";
+        return String(raw)
+            .replace(/<[^>]*>/g, "")
+            .replace(/&amp;/g, "&")
+            .replace(/&lt;/g, "<")
+            .replace(/&gt;/g, ">")
+            .replace(/&quot;/g, "\"")
+            .replace(/&#39;|&apos;/g, "'");
+    }
+
     NotificationServer {
         id: server
         keepOnReload: true
         actionsSupported: true
-        bodyMarkupSupported: true
+        bodyMarkupSupported: false
         imageSupported: true
 
         onNotification: notif => {
@@ -56,7 +67,7 @@ Singleton {
                 desktopEntry: notif.desktopEntry || "",
                 image: notif.image || "",
                 summary: notif.summary || notif.appName || "Notification",
-                body: notif.body || "",
+                body: root._cleanBody(notif.body),
                 time: new Date(),
                 urgency: notif.urgency,
                 actions: actions,
@@ -97,22 +108,23 @@ Singleton {
     }
 
     function onNotifClosed(item, reason) {
-        if (!item) return;
+        if (!item || !item.notif) return;
         item.notif = null;
         root.markItemRead(item.id);
     }
 
     function markItemRead(id) {
         let changed = false;
-        for (let i = 0; i < root.list.length; i++) {
-            if (root.list[i].id === id && !root.list[i].read) {
-                root.list[i].read = true;
+        const next = root.list.map(x => {
+            if (x.id === id && !x.read) {
                 changed = true;
+                return Object.assign({}, x, { read: true });
             }
-        }
+            return x;
+        });
         if (changed) {
+            root.list = next;
             root.recalcUnread();
-            root.list = root.list.slice();
         }
     }
 
@@ -133,16 +145,16 @@ Singleton {
     function markAppAsRead(top) {
         if (!top || root.unread === 0) return;
         let changed = false;
-        for (let i = 0; i < root.list.length; i++) {
-            const item = root.list[i];
+        const next = root.list.map(item => {
             if (!item.read && matchesApp(item, top)) {
-                item.read = true;
                 changed = true;
+                return Object.assign({}, item, { read: true });
             }
-        }
+            return item;
+        });
         if (changed) {
+            root.list = next;
             root.recalcUnread();
-            root.list = root.list.slice();
         }
     }
 
@@ -168,9 +180,9 @@ Singleton {
                             || appIcon.indexOf("discord") !== -1 || de.indexOf("discord") !== -1;
         if (isTopDiscord && isNotifDiscord) return true;
 
-        // 3. Direct desktopEntry match (guard non-empty cls/de to avoid empty-string substring match)
+        // 3. Direct desktopEntry match (guard non-empty cls/de >= 3 to avoid short substring false-positives)
         if (de && (cls === de || initCls === de
-            || (cls.length >= 3 && (cls.indexOf(de) !== -1 || de.indexOf(cls) !== -1))))
+            || (cls.length >= 3 && de.length >= 3 && (cls.indexOf(de) !== -1 || de.indexOf(cls) !== -1))))
             return true;
 
         // 4. Class name match with appName or appIcon
@@ -184,41 +196,45 @@ Singleton {
 
     function markRead() {
         let changed = false;
-        for (let i = 0; i < root.list.length; i++) {
-            if (!root.list[i].read) {
-                root.list[i].read = true;
+        const next = root.list.map(x => {
+            if (!x.read) {
                 changed = true;
+                return Object.assign({}, x, { read: true });
             }
-        }
+            return x;
+        });
         root.unread = 0;
-        if (changed) root.list = root.list.slice();
+        if (changed) root.list = next;
     }
 
     function dismiss(n) {
         if (!n) return;
-        try {
-            if (n.notif) {
-                n.notif.dismiss();
-                n.notif.tracked = false;
-                n.notif = null;
-            }
-        } catch (e) {}
+        const notifObj = n.notif;
+        n.notif = null;
         root.list = root.list.filter(x => x.id !== n.id);
         root.recalcUnread();
+        try {
+            if (notifObj) {
+                notifObj.dismiss();
+                notifObj.tracked = false;
+            }
+        } catch (e) {}
     }
 
     function clear() {
-        for (const x of root.list) {
+        const oldList = root.list;
+        root.list = [];
+        root.unread = 0;
+        for (const x of oldList) {
+            const notifObj = x.notif;
+            x.notif = null;
             try {
-                if (x.notif) {
-                    x.notif.dismiss();
-                    x.notif.tracked = false;
-                    x.notif = null;
+                if (notifObj) {
+                    notifObj.dismiss();
+                    notifObj.tracked = false;
                 }
             } catch (e) {}
         }
-        root.list = [];
-        root.unread = 0;
     }
 
     function invoke(n, actionId) {

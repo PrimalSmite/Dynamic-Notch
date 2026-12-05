@@ -20,10 +20,10 @@ Item {
     readonly property real _cx: width / 2
     readonly property real _cy: height / 2
     readonly property real _r: Math.max(1, (Math.min(width, height) - strokeWidth) / 2)
-    property real _animValue: Math.max(0, Math.min(1, value))
-    Behavior on _animValue { Spring { epsilon: 0.01 } }
+    readonly property real _safeValue: isFinite(value) ? Math.max(0, Math.min(1, value)) : 0
+    property real _animValue: _safeValue
+    Behavior on _animValue { Spring { epsilon: 0.03 } }
 
-    onValueChanged: _animValue = Math.max(0, Math.min(1, value))
     onIndeterminateChanged: {
         if (!indeterminate) ringShape.rotation = 0;
     }

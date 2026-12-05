@@ -20,6 +20,7 @@ Singleton {
     // Calculation history: array of { expr: string, result: string, time: number }
     property var history: []
     property string lastCopied: ""
+    property bool _dirty: false
 
     readonly property real lastAnswer: {
         if (history.length > 0) {
@@ -55,18 +56,20 @@ Singleton {
         id: historyFile
         path: ""
         onLoaded: {
+            if (root._dirty) return;
             try {
                 const txt = historyFile.text();
                 if (!txt || !txt.trim()) return;
                 const parsed = JSON.parse(txt);
                 if (Array.isArray(parsed)) {
-                    root.history = parsed.slice(0, 60);
+                    root.history = parsed.slice(0, 50);
                 }
             } catch (e) {}
         }
     }
 
     function saveHistoryDisk() {
+        root._dirty = true;
         const json = JSON.stringify(root.history);
         Quickshell.execDetached([
             "sh", "-c",
@@ -129,8 +132,10 @@ Singleton {
     }
 
     function _gcd(a, b) {
+        if (!isFinite(a) || !isFinite(b)) return NaN;
         a = Math.abs(Math.round(a));
         b = Math.abs(Math.round(b));
+        if (!isFinite(a) || !isFinite(b)) return NaN;
         while (b !== 0) {
             const t = b;
             b = a % b;
@@ -140,21 +145,25 @@ Singleton {
     }
 
     function _lcm(a, b) {
+        if (!isFinite(a) || !isFinite(b)) return NaN;
         if (a === 0 || b === 0) return 0;
         const g = _gcd(a, b);
-        if (g === 0) return 0;
+        if (!isFinite(g) || g === 0) return g === 0 ? 0 : NaN;
         return Math.abs((Math.round(a) / g) * Math.round(b));
     }
 
     function _ncr(n, r) {
+        if (!isFinite(n) || !isFinite(r)) return NaN;
         n = Math.round(n);
         r = Math.round(r);
         if (r < 0 || r > n) return 0;
         if (r === 0 || r === n) return 1;
         r = Math.min(r, n - r);
+        if (r > 10000) return Infinity;
         let res = 1;
         for (let i = 1; i <= r; i++) {
             res = res * (n - r + i) / i;
+            if (!isFinite(res)) return Infinity;
         }
         return Math.round(res);
     }
@@ -368,6 +377,8 @@ Singleton {
     // Recursive descent parser to evaluate tokens
     function _parseAndEval(tokens) {
         let pos = 0;
+        let depth = 0;
+        const maxDepth = 128;
 
         function peek() {
             return pos < tokens.length ? tokens[pos] : null;
@@ -378,13 +389,21 @@ Singleton {
 
         // Expr := Term ( ('+' | '-') Term )*
         function parseExpr() {
-            let left = parseTerm();
-            while (peek() && peek().type === "op" && (peek().value === "+" || peek().value === "-")) {
-                const op = consume().value;
-                const right = parseTerm();
-                left = (op === "+") ? (left + right) : (left - right);
+            if (++depth > maxDepth) {
+                depth--;
+                throw new Error("Max recursion depth");
             }
-            return left;
+            try {
+                let left = parseTerm();
+                while (peek() && peek().type === "op" && (peek().value === "+" || peek().value === "-")) {
+                    const op = consume().value;
+                    const right = parseTerm();
+                    left = (op === "+") ? (left + right) : (left - right);
+                }
+                return left;
+            } finally {
+                depth--;
+            }
         }
 
         // Term := Power ( ('*' | '/' | '%') Power )*
@@ -403,9 +422,17 @@ Singleton {
         // Unary := ('+' | '-') Unary | Power
         function parseUnary() {
             if (peek() && peek().type === "op" && (peek().value === "+" || peek().value === "-")) {
-                const op = consume().value;
-                const v = parseUnary();
-                return op === "-" ? -v : v;
+                if (++depth > maxDepth) {
+                    depth--;
+                    throw new Error("Max recursion depth");
+                }
+                try {
+                    const op = consume().value;
+                    const v = parseUnary();
+                    return op === "-" ? -v : v;
+                } finally {
+                    depth--;
+                }
             }
             return parsePower();
         }
@@ -578,7 +605,12 @@ Singleton {
             return empty;
         }
 
-        const val = _parseAndEval(tokens);
+        let val = NaN;
+        try {
+            val = _parseAndEval(tokens);
+        } catch (e) {
+            return empty;
+        }
         if (isNaN(val) || !isFinite(val)) return empty;
 
         const formatted = _formatNumber(val);

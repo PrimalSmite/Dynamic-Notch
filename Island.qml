@@ -78,16 +78,6 @@ PanelWindow {
         }
     }
 
-    // Initialize HyprlandFocusGrab beforehand so initial grab is never lost
-    Timer {
-        interval: 80
-        running: true
-        onTriggered: {
-            focusGrab.active = true;
-            focusGrab.active = false;
-        }
-    }
-
     property var activeTrayMenu: null
     readonly property bool trayMenuOpen: activeTrayMenu !== null
 
@@ -99,8 +89,6 @@ PanelWindow {
         onTriggered: {
             if ((win.mode === "dashboard" || win.mode === "panel") && !win.trayMenuOpen) {
                 win.grabArmed = true;
-                focusGrab.active = false;
-                focusGrab.active = true;
                 if (win.mode === "panel") Qt.callLater(win.focusActivePanel);
                 else Qt.callLater(() => body.forceActiveFocus());
             }
@@ -193,18 +181,18 @@ PanelWindow {
 
     function armGrab() {
         grabArmed = false;
-        focusGrab.active = false;
         grabArmTimer.restart();
     }
 
     property int panelSwitchDir: 1
     property int panelSwitchSeq: 0
+    readonly property var validPanels: panelOrder.concat(["calendar", "weather", "media"])
 
     // Open dedicated panel directly in notch (calling again collapses back into notch)
     function openPanel(name) {
+        if (validPanels.indexOf(name) === -1) return;
         osd = "";
         if (panel === name) {
-            if (panel === "auth") Auth.cancel();
             collapse();
             return;
         }
@@ -224,7 +212,6 @@ PanelWindow {
     // Return from open panel back to dashboard (via right-click or Backspace)
     function backToDashboard() {
         osd = "";
-        if (panel === "auth") Auth.cancel();
         panel = "";
         expanded = true;
         armGrab();
@@ -242,7 +229,6 @@ PanelWindow {
         }
         grabArmed = false;
         grabArmTimer.stop();
-        focusGrab.active = false;
         expanded = false;
         panel = "";
     }
@@ -396,7 +382,8 @@ PanelWindow {
                           : kind === "layout" ? Theme.layoutOsdMs
                           : (kind === "clipboard" || kind === "caps" || kind === "dnd" || kind === "mode" || kind === "mic" || kind === "submap") ? 1200
                           : Theme.osdMs;
-        osdTimer.restart();
+        if (notchHover.hovered) osdTimer.stop();
+        else osdTimer.restart();
     }
 
     onPanelChanged: {
@@ -674,7 +661,10 @@ PanelWindow {
             win.openPanel(name);
         }
         function onCycleRequested(delta) {
-            if (!win.isFocusedMonitor) return;
+            if (!win.isFocusedMonitor) {
+                if (win.mode === "dashboard" || win.mode === "panel") win.collapse();
+                return;
+            }
             win.cyclePanel(delta);
         }
     }
@@ -875,6 +865,17 @@ PanelWindow {
                     event.accepted = true;
                     return;
                 }
+                const alt = (event.modifiers & Qt.AltModifier) !== 0;
+                const ctrlOrMeta = (event.modifiers & (Qt.ControlModifier | Qt.MetaModifier)) !== 0;
+                if (win.mode === "panel" && alt && (event.key === Qt.Key_Left || event.key === Qt.Key_Backspace)) {
+                    win.backToDashboard();
+                    event.accepted = true;
+                    return;
+                }
+
+                const textFocused = panelLoader.item && panelLoader.item.wantsTextInput === true;
+                if (textFocused) return;
+
                 if (event.key === Qt.Key_Tab) {
                     win.cyclePanel(1);
                     event.accepted = true;
@@ -886,21 +887,13 @@ PanelWindow {
                     return;
                 }
 
-                const alt = (event.modifiers & Qt.AltModifier) !== 0;
-                if (win.mode === "panel" && alt && (event.key === Qt.Key_Left || event.key === Qt.Key_Backspace)) {
-                    win.backToDashboard();
-                    event.accepted = true;
-                    return;
-                }
-
-                const textFocused = panelLoader.item && panelLoader.item.wantsTextInput === true && !alt;
-                if (textFocused) return;
-
                 if (win.mode === "panel" && event.key === Qt.Key_Backspace) {
                     win.backToDashboard();
                     event.accepted = true;
                     return;
                 }
+
+                if (ctrlOrMeta || alt) return;
 
                 if (win.panel === "notifications") {
                     const ch = (event.text || "").toLowerCase();
@@ -980,7 +973,14 @@ PanelWindow {
                         }
                         return;
                     }
-                    if (win.mode === "osd" && (win.lastOsd === "notif" || win.lastOsd === "dnd")) win.openPanel("notifications");
+                    if (win.mode === "osd" && win.lastOsd === "notif") {
+                        if (win.notif && win.notif.actions && win.notif.actions.some(a => a.id === "default")) {
+                            Notifs.invoke(win.notif, "default");
+                            win.osd = "";
+                        } else {
+                            win.openPanel("notifications");
+                        }
+                    } else if (win.mode === "osd" && win.lastOsd === "dnd") win.openPanel("notifications");
                     else if (win.mode === "osd" && (win.lastOsd === "clipboard" || win.lastOsd === "screenshot")) win.openPanel("clipboard");
                     else if (win.mode === "osd" && (win.lastOsd === "caps" || win.lastOsd === "mode")) win.openPanel("settings");
                     else if (win.mode === "osd" && win.lastOsd === "cpu_profile") CpuProfile.cycleProfile(1);
@@ -1106,6 +1106,7 @@ PanelWindow {
                             width: Math.max(0, dashW * homeView.p)
                             height: Theme.px(38)
                             opacity: homeView.dashAlpha
+                            visible: width > 0.5 && opacity > 0.001
                             clip: true
 
                             Rectangle {
@@ -1254,6 +1255,7 @@ PanelWindow {
                         width: Math.max(0, compactW + (dashW - compactW) * homeView.p)
                         height: Theme.px(38)
                         opacity: showInCompact ? 1.0 : (showInDash ? homeView.dashAlpha : 0.0)
+                        visible: width > 0.5 && opacity > 0.001
                         clip: true
 
                         Rectangle {
@@ -1291,9 +1293,10 @@ PanelWindow {
                             MouseArea {
                                 id: wthMa
                                 anchors.fill: parent
-                                hoverEnabled: true
+                                enabled: weatherItem.showInCompact || homeView.isDash
+                                hoverEnabled: enabled
                                 acceptedButtons: Qt.LeftButton | Qt.RightButton
-                                cursorShape: Qt.PointingHandCursor
+                                cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
                                 onClicked: mouse => {
                                     if (mouse.button === Qt.RightButton) Weather.refresh();
                                     else win.openPanel("weather");
@@ -1312,6 +1315,7 @@ PanelWindow {
                         width: Math.max(0, compactW * (1 - homeView.p))
                         height: Theme.px(38)
                         opacity: showInCompact ? homeView.compactAlpha : 0
+                        visible: width > 0.5 && opacity > 0.001
                         clip: true
 
                         Row {
@@ -1330,7 +1334,7 @@ PanelWindow {
                             Text {
                                 visible: IslandPrefs.compactWidget === "cpu"
                                 anchors.verticalCenter: parent.verticalCenter
-                                text: Math.round(SysInfo.cpu * 100) + "%" + (SysInfo.cpuTemp > 0 ? " · " + SysInfo.cpuTemp + "°" : "")
+                                text: compactStatItem.visible ? (Math.round(SysInfo.cpu * 100) + "%" + (SysInfo.cpuTemp > 0 ? " · " + SysInfo.cpuTemp + "°" : "")) : ""
                                 color: Theme.text
                                 font.family: Theme.fontFamily
                                 font.pixelSize: Theme.px(12)
@@ -1348,7 +1352,7 @@ PanelWindow {
                             Text {
                                 visible: IslandPrefs.compactWidget === "net"
                                 anchors.verticalCenter: parent.verticalCenter
-                                text: SysInfo.netDown
+                                text: compactStatItem.visible ? SysInfo.netDown : ""
                                 color: Theme.text
                                 font.family: Theme.fontFamily
                                 font.pixelSize: Theme.px(12)
@@ -1357,6 +1361,7 @@ PanelWindow {
                             }
 
                             TapHandler {
+                                enabled: compactStatItem.visible
                                 onTapped: win.openPanel("sysmon")
                             }
                         }
@@ -1372,6 +1377,7 @@ PanelWindow {
                         width: Math.max(0, dashW * homeView.p)
                         height: Theme.px(38)
                         opacity: showInDash ? homeView.dashAlpha : 0
+                        visible: width > 0.5 && opacity > 0.001
                         clip: true
 
                         Rectangle {
@@ -1419,7 +1425,7 @@ PanelWindow {
                                         cache: true
                                         fillMode: Image.PreserveAspectCrop
                                         asynchronous: true
-                                        sourceSize: Qt.size(64, 64)
+                                        sourceSize: Qt.size(Theme.px(64), Theme.px(64))
                                         visible: status === Image.Ready && source !== ""
                                     }
                                 }
@@ -1429,6 +1435,7 @@ PanelWindow {
                                     anchors.verticalCenter: parent.verticalCenter
                                     width: Math.min(implicitWidth, Theme.px(120))
                                     elide: Text.ElideRight
+                                    textFormat: Text.PlainText
                                     text: Media.trackTitle !== "" ? Media.trackTitle : (Media.player ? Media.player.identity : "")
                                     color: Theme.text
                                     font.family: Theme.fontFamily
@@ -1459,9 +1466,10 @@ PanelWindow {
                             MouseArea {
                                 id: medMa
                                 anchors.fill: parent
-                                hoverEnabled: true
+                                enabled: homeView.isDash
+                                hoverEnabled: homeView.isDash
                                 acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
-                                cursorShape: Qt.PointingHandCursor
+                                cursorShape: homeView.isDash ? Qt.PointingHandCursor : Qt.ArrowCursor
                                 onClicked: mouse => {
                                     if (mouse.button === Qt.RightButton) {
                                         Media.togglePlay();
@@ -1581,17 +1589,17 @@ PanelWindow {
                         }
                     }
 
-                    // 9. System Tray (with separator)
-                    Item {
-                        id: trayItem
-                        anchors.verticalCenter: parent.verticalCenter
-                        readonly property bool showInDash: SystemTray.items.values.length > 0
-                        readonly property real compactW: 0
-                        readonly property real dashW: showInDash ? trayInner.implicitWidth : 0
-                        width: Math.max(0, dashW * homeView.p)
-                        height: Theme.px(38)
-                        opacity: showInDash ? homeView.dashAlpha : 0
-                        clip: true
+                        Item {
+                            id: trayItem
+                            anchors.verticalCenter: parent.verticalCenter
+                            readonly property bool showInDash: SystemTray.items.values.length > 0
+                            readonly property real compactW: 0
+                            readonly property real dashW: showInDash ? trayInner.implicitWidth : 0
+                            width: Math.max(0, dashW * homeView.p)
+                            height: Theme.px(38)
+                            opacity: showInDash ? homeView.dashAlpha : 0
+                            visible: width > 0.5 && opacity > 0.001
+                            clip: true
 
                         Row {
                             id: trayInner
@@ -1650,41 +1658,31 @@ PanelWindow {
                                         MouseArea {
                                             id: trayMa
                                             anchors.fill: parent
-                                            hoverEnabled: true
+                                            enabled: homeView.isDash
+                                            hoverEnabled: homeView.isDash
                                             acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
-                                            cursorShape: Qt.PointingHandCursor
+                                            cursorShape: homeView.isDash ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                            function _openMenu(it, pt) {
+                                                if (it.menu) {
+                                                    win.activeTrayMenu = trayMenu;
+                                                    trayMenu.anchor.updateAnchor();
+                                                    trayMenu.open();
+                                                } else {
+                                                    it.display(win, Math.round(pt.x), Math.round(pt.y));
+                                                }
+                                            }
                                             onClicked: mouse => {
                                                 const it = trayBtn.modelData;
                                                 if (!it) return;
                                                 const pt = trayBtn.mapToItem(null, trayBtn.width / 2, trayBtn.height);
                                                 if (mouse.button === Qt.RightButton) {
-                                                    if (it.hasMenu) {
-                                                        win.activeTrayMenu = trayMenu;
-                                                        focusGrab.active = false;
-                                                        if (it.menu) {
-                                                            trayMenu.anchor.updateAnchor();
-                                                            trayMenu.open();
-                                                        } else {
-                                                            it.display(win, Math.round(pt.x), Math.round(pt.y));
-                                                        }
-                                                    } else {
-                                                        it.secondaryActivate();
-                                                    }
+                                                    if (it.hasMenu) _openMenu(it, pt);
+                                                    else it.secondaryActivate();
                                                 } else if (mouse.button === Qt.MiddleButton) {
                                                     it.secondaryActivate();
                                                 } else {
-                                                    if (it.onlyMenu && it.hasMenu) {
-                                                        win.activeTrayMenu = trayMenu;
-                                                        focusGrab.active = false;
-                                                        if (it.menu) {
-                                                            trayMenu.anchor.updateAnchor();
-                                                            trayMenu.open();
-                                                        } else {
-                                                            it.display(win, Math.round(pt.x), Math.round(pt.y));
-                                                        }
-                                                    } else {
-                                                        it.activate();
-                                                    }
+                                                    if (it.onlyMenu && it.hasMenu) _openMenu(it, pt);
+                                                    else it.activate();
                                                 }
                                             }
                                             onWheel: w => {
@@ -2093,6 +2091,7 @@ PanelWindow {
                             anchors.verticalCenter: parent.verticalCenter
                             width: Math.min(implicitWidth, (IslandPrefs.liveClipboardPreview && Clipboard.lastKind === "url") ? Theme.px(140) : Theme.px(185))
                             elide: Text.ElideRight
+                            textFormat: Text.PlainText
                             text: !IslandPrefs.liveClipboardPreview ? "Copied"
                                 : Clipboard.lastKind === "image" ? "Image Copied"
                                 : Clipboard.lastPreview !== "" ? ("Copied · " + Clipboard.lastPreview)
@@ -2103,7 +2102,7 @@ PanelWindow {
                             font.weight: Font.DemiBold
                         }
                         Rectangle {
-                            visible: IslandPrefs.liveClipboardPreview && Clipboard.lastKind === "url"
+                            visible: IslandPrefs.liveClipboardPreview && Clipboard.lastKind === "url" && Clipboard.lastUrl !== ""
                             anchors.verticalCenter: parent.verticalCenter
                             height: Theme.px(22)
                             width: clipOpenLbl.implicitWidth + Theme.px(14)
@@ -2128,7 +2127,8 @@ PanelWindow {
                                 cursorShape: Qt.PointingHandCursor
                                 onClicked: mouse => {
                                     mouse.accepted = true;
-                                    Quickshell.execDetached(["sh", "-c", "wl-paste 2>/dev/null | head -n 1 | xargs -r xdg-open"]);
+                                    if (/^https?:\/\/[^\s<>"]+$/i.test(Clipboard.lastUrl))
+                                        Quickshell.execDetached(["xdg-open", Clipboard.lastUrl]);
                                     win.osd = "";
                                 }
                             }
@@ -2330,7 +2330,15 @@ PanelWindow {
                                 cursorShape: Qt.PointingHandCursor
                                 onClicked: mouse => {
                                     mouse.accepted = true;
-                                    Quickshell.execDetached(["sh", "-c", "DIR=\"$(xdg-user-dir PICTURES 2>/dev/null || echo \"$HOME/Pictures\")/Screenshots\"; mkdir -p \"$DIR\" && wl-paste -t image/png > \"$DIR/shot_$(date +%Y-%m-%d_%H-%M-%S).png\""]);
+                                    Quickshell.execDetached(["sh", "-c",
+                                        "BASE=\"${XDG_PICTURES_DIR:-$(xdg-user-dir PICTURES 2>/dev/null)}\"; " +
+                                        "[ -n \"$BASE\" ] || BASE=\"$HOME\"; " +
+                                        "DIR=\"$BASE/Screenshots\"; mkdir -p \"$DIR\" && " +
+                                        "tmp=\"$DIR/.shot.tmp.$$\" && " +
+                                        "if wl-paste -t image/png > \"$tmp\" 2>/dev/null && [ -s \"$tmp\" ]; then " +
+                                        "  mv -f -- \"$tmp\" \"$DIR/shot_$(date +%Y-%m-%d_%H-%M-%S)_$$.png\"; " +
+                                        "else rm -f -- \"$tmp\"; fi"
+                                    ]);
                                     win.osd = "";
                                 }
                             }
@@ -2878,6 +2886,9 @@ PanelWindow {
                         }
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
+                            width: Math.min(implicitWidth, win.instantOsdW - Theme.px(52))
+                            elide: Text.ElideRight
+                            textFormat: Text.PlainText
                             text: "Submap: " + Keyboard.submap.toUpperCase()
                             color: Theme.text
                             font.family: Theme.fontFamily
@@ -3075,6 +3086,7 @@ PanelWindow {
                             anchors.verticalCenter: parent.verticalCenter
                             width: Math.min(implicitWidth, Theme.px(138))
                             elide: Text.ElideRight
+                            textFormat: Text.PlainText
                             text: win.lastDeviceName || "Device"
                             color: Theme.text
                             font.family: Theme.fontFamily
@@ -3220,8 +3232,12 @@ PanelWindow {
                                 source: {
                                     const n = win.notif;
                                     if (!n) return "";
-                                    if (n.image) return n.image;
-                                    if (n.appIcon) return n.appIcon.indexOf("/") >= 0 ? n.appIcon : Quickshell.iconPath(n.appIcon, true);
+                                    const isLocal = s => s.indexOf("image://") === 0 || s.indexOf("file://") === 0 || s.indexOf("/") === 0;
+                                    if (n.image && isLocal(n.image)) return n.image;
+                                    if (n.appIcon) {
+                                        if (/^https?:\/\//i.test(n.appIcon)) return "";
+                                        return n.appIcon.indexOf("/") >= 0 ? n.appIcon : Quickshell.iconPath(n.appIcon, true);
+                                    }
                                     return "";
                                 }
                             }
@@ -3241,7 +3257,8 @@ PanelWindow {
                         Text {
                             width: parent.width
                             elide: Text.ElideRight
-                            text: win.notif ? (win.notif.appName || "notify-send") : "notify-send"
+                            textFormat: Text.PlainText
+                            text: win.notif ? (win.notif.appName || "Notification") : "Notification"
                             color: "#6D7774"
                             font.family: Theme.fontFamily
                             font.pixelSize: Theme.px(11)
@@ -3250,7 +3267,8 @@ PanelWindow {
                         Text {
                             width: parent.width
                             elide: Text.ElideRight
-                            text: win.notif ? (win.notif.summary || "hello") : "hello"
+                            textFormat: Text.PlainText
+                            text: win.notif ? (win.notif.summary || "") : ""
                             color: "#F0F4F3"
                             font.family: Theme.fontFamily
                             font.pixelSize: Theme.px(13)
@@ -3262,7 +3280,8 @@ PanelWindow {
                             elide: Text.ElideRight
                             maximumLineCount: 1
                             visible: text.length > 0
-                            text: win.notif ? (win.notif.body || "").replace(/<[^>]*>/g, "") : ""
+                            textFormat: Text.PlainText
+                            text: win.notif ? (win.notif.body || "") : ""
                             color: "#A2ABA8"
                             font.family: Theme.fontFamily
                             font.pixelSize: Theme.px(11)
@@ -3297,6 +3316,7 @@ PanelWindow {
                                     anchors.centerIn: parent
                                     width: Math.min(implicitWidth, parent.width - Theme.px(10))
                                     elide: Text.ElideRight
+                                    textFormat: Text.PlainText
                                     text: parent.modelData.text
                                     color: Theme.text
                                     font.family: Theme.fontFamily

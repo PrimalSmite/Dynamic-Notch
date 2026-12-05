@@ -11,7 +11,8 @@ Singleton {
     property var entries: []
     readonly property int count: entries.length
     property bool pending: false
-    property bool surfaceOpen: false
+    property int activeConsumers: 0
+    readonly property bool surfaceOpen: activeConsumers > 0
     property bool dirty: true
     property var delQueue: []
     property bool _watchPrimed: false
@@ -21,6 +22,7 @@ Singleton {
     property double _suppressUntilMs: 0
     property string lastKind: "text"
     property string lastPreview: ""
+    property string lastUrl: ""
     property string lastColorHex: ""
 
     signal copied()
@@ -68,6 +70,7 @@ Singleton {
     function copy(entry) {
         if (!available || !entry || !/^\d+$/.test(String(entry.id)))
             return;
+        suppressCopied(1500);
         Quickshell.execDetached(["sh", "-c", "printf '%s' \"$1\" | cliphist decode | wl-copy", "_", String(entry.id)]);
     }
 
@@ -157,35 +160,48 @@ Singleton {
         command: [
             "sh", "-c",
             "TYPES=$(wl-paste --list-types 2>/dev/null); " +
+            "if printf '%s\\n' \"$TYPES\" | grep -qiE '^(x-kde-passwordManagerHint|application/x-nspasteboard-concealed-type)$'; then echo 'SECRET'; exit 0; fi; " +
             "if printf '%s' \"$TYPES\" | grep -qiE '^image/'; then echo 'IMG'; exit 0; fi; " +
-            "TXT=$(wl-paste --no-newline 2>/dev/null | head -c 140 | tr '\\r\\n\\t' '   '); " +
+            "TXT=$(wl-paste --no-newline 2>/dev/null | head -c 512 | tr '\\r\\n\\t' '   '); " +
             "printf 'TXT:%s\\n' \"$TXT\""
         ]
         stdout: StdioCollector {
             onStreamFinished: {
                 const out = text.trim();
+                if (out === "SECRET") {
+                    root.lastKind = "text";
+                    root.lastUrl = "";
+                    root.lastColorHex = "";
+                    root.lastPreview = "";
+                    return;
+                }
                 if (out === "IMG") {
                     root.lastKind = "image";
+                    root.lastUrl = "";
                     root.lastColorHex = "";
                     root.lastPreview = "Image Copied";
                 } else if (out.indexOf("TXT:") === 0) {
                     const s = out.slice(4).trim();
                     if (/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(s)) {
                         root.lastKind = "color";
+                        root.lastUrl = "";
                         root.lastColorHex = s.slice(0, 7);
                         root.lastPreview = s.toUpperCase();
-                    } else if (/^https?:\/\/\S+/i.test(s)) {
+                    } else if (/^https?:\/\/[^\s<>"]+$/i.test(s)) {
                         root.lastKind = "url";
+                        root.lastUrl = s;
                         root.lastColorHex = "";
                         const host = s.replace(/^https?:\/\/(?:www\.)?/i, "").split(/[\/?#]/)[0];
                         root.lastPreview = host.slice(0, 22);
                     } else {
                         root.lastKind = "text";
+                        root.lastUrl = "";
                         root.lastColorHex = "";
                         root.lastPreview = s.length > 18 ? (s.slice(0, 17).trim() + "…") : s;
                     }
                 } else {
                     root.lastKind = "text";
+                    root.lastUrl = "";
                     root.lastColorHex = "";
                     root.lastPreview = "";
                 }
@@ -215,6 +231,9 @@ Singleton {
                 root.refresh();
             } else {
                 root.dirty = true;
+                // Prune cached thumbnail files immediately after wipe even when panel is closed.
+                thumbProc.running = false;
+                thumbProc.running = true;
             }
         }
     }

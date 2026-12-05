@@ -63,8 +63,20 @@ Item {
         list.positionViewAtIndex(idx, ListView.Contain);
     }
 
+    property bool _registered: false
+
+    function _syncConsumer(active) {
+        if (active && !_registered) {
+            _registered = true;
+            Clipboard.activeConsumers++;
+        } else if (!active && _registered) {
+            _registered = false;
+            Clipboard.activeConsumers = Math.max(0, Clipboard.activeConsumers - 1);
+        }
+    }
+
     onVisibleChanged: {
-        Clipboard.surfaceOpen = visible;
+        _syncConsumer(visible);
         if (visible) {
             query = "";
             searchInput.text = "";
@@ -78,11 +90,13 @@ Item {
     }
 
     Component.onCompleted: {
-        Clipboard.surfaceOpen = true;
+        _syncConsumer(visible);
         if (Clipboard.dirty)
             Clipboard.refresh();
         focusTimer.restart();
     }
+
+    Component.onDestruction: _syncConsumer(false)
 
     Timer {
         id: focusTimer
@@ -239,9 +253,9 @@ Item {
 
                         Image {
                             anchors.fill: parent
-                            source: cRow.modelData.thumb ? "file://" + cRow.modelData.thumb : ""
-                            sourceSize.width: 128
-                            sourceSize.height: 128
+                            source: cRow.modelData.thumb ? Paths.fileUrl(cRow.modelData.thumb) : ""
+                            sourceSize.width: Theme.px(128)
+                            sourceSize.height: Theme.px(128)
                             fillMode: Image.PreserveAspectCrop
                             asynchronous: true
                             smooth: true
@@ -262,10 +276,11 @@ Item {
                         width: parent.width - (cRow.modelData.isImage ? Theme.px(48 + 10) : Theme.px(16 + 10)) - (sizeLabelText.visible ? sizeLabelText.implicitWidth + Theme.px(10) : 0) - Theme.px(30)
                         elide: Text.ElideRight
                         maximumLineCount: 1
+                        textFormat: Text.PlainText
                         text: cRow.modelData.isImage ? cRow.modelData.label : cRow.modelData.text
                         color: Theme.text
                         font.family: cRow.modelData.isImage ? Theme.fontFamily : Theme.monoFamily
-                        font.pixelSize: Theme.px(12)
+                        font.pixelSize: Theme.fpx(12)
                         font.weight: index === root.selectedIndex ? Font.DemiBold : Font.Normal
                     }
 

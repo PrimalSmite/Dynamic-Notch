@@ -34,7 +34,7 @@ Item {
             cache: true
             fillMode: Image.PreserveAspectCrop
             asynchronous: true
-            sourceSize: Qt.size(96, 96)
+            sourceSize: Qt.size(Theme.px(96), Theme.px(96))
             visible: !tc.skeleton && status === Image.Ready && source !== ""
         }
     }
@@ -51,20 +51,22 @@ Item {
         Text {
             width: parent.width
             elide: Text.ElideRight
+            textFormat: Text.PlainText
             text: tc.title
             color: Theme.text
             font.family: Theme.fontFamily
-            font.pixelSize: Theme.px(13.5)
+            font.pixelSize: Theme.fpx(13.5)
             font.weight: Font.DemiBold
         }
         Text {
             visible: tc.artist !== ""
             width: parent.width
             elide: Text.ElideRight
+            textFormat: Text.PlainText
             text: tc.artist
             color: Theme.text2
             font.family: Theme.fontFamily
-            font.pixelSize: Theme.px(11.5)
+            font.pixelSize: Theme.fpx(11.5)
         }
     }
 

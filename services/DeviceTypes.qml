@@ -16,7 +16,11 @@ Singleton {
 
     function cleanText(raw) {
         if (!raw) return "";
-        return String(raw).replace(/_/g, " ").replace(/\s+/g, " ").trim();
+        return String(raw)
+            .replace(/[\x00-\x1f\x7f-\x9f]/g, " ")
+            .replace(/_/g, " ")
+            .replace(/\s+/g, " ")
+            .trim();
     }
 
     function devFromPath(path) {
@@ -36,9 +40,10 @@ Singleton {
         return dev;
     }
 
-    // "/dev/sdb1" -> "/dev/sdb"
+    // "/dev/sdb1" -> "/dev/sdb", "/dev/nvme0n1p1" -> "/dev/nvme0n1"
     function parentDev(dev) {
-        return String(dev).replace(/p\d+$/, "").replace(/\d+$/, "");
+        const s = String(dev);
+        return /\dp\d+$/.test(s) ? s.replace(/p\d+$/, "") : s.replace(/\d+$/, "");
     }
 
     function isUsb(ev) {
@@ -68,7 +73,7 @@ Singleton {
                 "for js in /sys/class/input/js*; do " +
                 "  [ -e \"$js\" ] || continue; " +
                 "  dev=\"/dev/input/$(basename \"$js\")\"; " +
-                "  name=\"$(cat \"$js/device/name\" 2>/dev/null || true)\"; " +
+                "  name=\"$(cat \"$js/device/name\" 2>/dev/null | tr '\\r\\n\\t' '   ' || true)\"; " +
                 "  printf 'gamepad\\t%s\\t%s\\n' \"$dev\" \"$name\"; " +
                 "done",
             formatName: function(raw, h) {
@@ -107,7 +112,7 @@ Singleton {
                     "sh", "-c",
                     "for d in \"$@\"; do " +
                     "  n=${d##*/}; " +
-                    "  m=$(cat \"/sys/class/input/$n/device/name\" 2>/dev/null | tr '\\n' ' '); " +
+                    "  m=$(cat \"/sys/class/input/$n/device/name\" 2>/dev/null | tr '\\r\\n\\t' '   '); " +
                     "  printf '%s\\t%s\\n' \"$d\" \"$m\"; " +
                     "done",
                     "sh"
@@ -132,7 +137,7 @@ Singleton {
                 "  case \"$(readlink -f \"$d/device\" 2>/dev/null)\" in *\"/usb\"*) ;; *) continue;; esac; " +
                 "  s=$(cat \"$d/size\" 2>/dev/null); [ -n \"$s\" ] || continue; " +
                 "  [ \"$s\" -gt 0 ] 2>/dev/null || continue; " +
-                "  m=$(cat \"$d/device/model\" 2>/dev/null | tr '\\n' ' '); " +
+                "  m=$(cat \"$d/device/model\" 2>/dev/null | tr '\\r\\n\\t' '   '); " +
                 "  printf 'usb\\t%s\\t%s\\n' \"/dev/$(basename \"$d\")\" \"$m\"; " +
                 "done",
             formatName: function(raw, h) {
