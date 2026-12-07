@@ -6,7 +6,7 @@ import qs.services
 import qs.components
 
 // Audio mixer panel: compact audio card in Dynamic Notch style.
-// Hotkeys: ←/→ (or ↑/↓) — volume, M — mute, I — mic mute. Mouse wheel — volume.
+// Hotkeys: ←/→ (or ↑/↓) — volume, M — mute, I — mic mute. Mouse wheel — volume (hover mic/app for per-stream).
 Item {
     id: root
     property var host: null
@@ -249,6 +249,26 @@ Item {
                                 readonly property real vol: modelData.audio ? modelData.audio.volume : 0
                                 readonly property bool muted: modelData.audio ? modelData.audio.muted : false
 
+                                MouseArea {
+                                    anchors.fill: parent
+                                    acceptedButtons: Qt.NoButton
+                                    onWheel: w => {
+                                        if (!sRow.modelData || !sRow.modelData.audio || w.angleDelta.y === 0) {
+                                            w.accepted = false;
+                                            return;
+                                        }
+                                        if ((w.modifiers & Qt.ShiftModifier) && streamScroll.contentHeight > streamScroll.height) {
+                                            w.accepted = false;
+                                            return;
+                                        }
+                                        const cur = sRow.muted ? 0 : sRow.vol;
+                                        const delta = w.angleDelta.y > 0 ? 0.04 : -0.04;
+                                        sRow.modelData.audio.muted = false;
+                                        sRow.modelData.audio.volume = Math.max(0, Math.min(1, cur + delta));
+                                        w.accepted = true;
+                                    }
+                                }
+
                                 Row {
                                     anchors.fill: parent
                                     spacing: Theme.px(8)
@@ -330,20 +350,6 @@ Item {
                             }
                         }
                     }
-                    }
-
-                    MouseArea {
-                        anchors.fill: parent
-                        acceptedButtons: Qt.NoButton
-                        onWheel: w => {
-                            if (streamScroll.contentHeight > streamScroll.height) {
-                                const maxY = streamScroll.contentHeight - streamScroll.height;
-                                streamScroll.contentY = Math.max(0, Math.min(maxY, streamScroll.contentY - w.angleDelta.y * 0.5));
-                                w.accepted = true;
-                            } else {
-                                w.accepted = false;
-                            }
-                        }
                     }
                 }
             }

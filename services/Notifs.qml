@@ -108,9 +108,20 @@ Singleton {
     }
 
     function onNotifClosed(item, reason) {
-        if (!item || !item.notif) return;
+        if (!item) return;
         item.notif = null;
-        root.markItemRead(item.id);
+        let changed = false;
+        const next = root.list.map(x => {
+            if (x.id === item.id && (x.notif || !x.read)) {
+                changed = true;
+                return Object.assign({}, x, { notif: null, read: true });
+            }
+            return x;
+        });
+        if (changed) {
+            root.list = next;
+            root.recalcUnread();
+        }
     }
 
     function markItemRead(id) {
@@ -207,18 +218,24 @@ Singleton {
         if (changed) root.list = next;
     }
 
-    function dismiss(n) {
-        if (!n) return;
-        const notifObj = n.notif;
-        n.notif = null;
-        root.list = root.list.filter(x => x.id !== n.id);
-        root.recalcUnread();
+    function _safeDismissNotif(notifObj) {
         try {
-            if (notifObj) {
+            if (notifObj && notifObj.tracked) {
                 notifObj.dismiss();
                 notifObj.tracked = false;
             }
         } catch (e) {}
+    }
+
+    function dismiss(n) {
+        if (!n) return;
+        const existing = root.list.find(x => x.id === n.id);
+        const notifObj = n.notif || (existing ? existing.notif : null);
+        n.notif = null;
+        if (existing) existing.notif = null;
+        root.list = root.list.filter(x => x.id !== n.id);
+        root.recalcUnread();
+        root._safeDismissNotif(notifObj);
     }
 
     function clear() {
@@ -228,12 +245,7 @@ Singleton {
         for (const x of oldList) {
             const notifObj = x.notif;
             x.notif = null;
-            try {
-                if (notifObj) {
-                    notifObj.dismiss();
-                    notifObj.tracked = false;
-                }
-            } catch (e) {}
+            root._safeDismissNotif(notifObj);
         }
     }
 
