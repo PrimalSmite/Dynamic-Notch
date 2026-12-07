@@ -118,6 +118,8 @@ ShellRoot {
         SettingsWindow {}
     }
 
+    LockScreen {}
+
     Component.onCompleted: {
         void Clipboard.count;
     }

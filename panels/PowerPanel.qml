@@ -44,6 +44,10 @@ Item {
         }
         armedKey = "";
         if (host) host.collapse();
+        if (item.key === "lock") {
+            Lock.lock();
+            return;
+        }
         Quickshell.execDetached(["sh", "-c", item.cmd]);
     }
 

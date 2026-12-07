@@ -93,5 +93,7 @@ Singleton {
         }
         function cycleCpuProfile() { CpuProfile.cycleProfile(1); }
         function setCpuProfile(profile: string) { CpuProfile.setProfile(profile); }
+        function lock() { Lock.lock(); }
+        function isLocked(): bool { return Lock.locked; }
     }
 }
