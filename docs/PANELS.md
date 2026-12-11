@@ -22,7 +22,8 @@ Use these terms consistently in code, docs, and UI:
 - `shell.qml` → `ShellRoot` that spawns:
   - a wallpaper background `PanelWindow` per screen (`WlrLayer.Background`, `Wallpapers`);
   - `Island.qml` per screen (`WlrLayer.Overlay`) — notch, Live Wings, OSDs, dashboard, one open panel;
-  - a lazy `SettingsWindow` (`FloatingWindow`) controlled by `HyprConf.windowOpen`.
+  - a lazy `SettingsWindow` (`FloatingWindow`) controlled by `HyprConf.windowOpen`;
+  - `LockScreen.qml` — a `WlSessionLock` (ext-session-lock-v1) bound to `Lock.locked`. It creates **zero surfaces** while unlocked; each locked screen gets a `WlSessionLockSurface` containing `LockSurfaceContent.qml`.
 - `services/*.qml` — singletons (`pragma Singleton`, root `Singleton {}`), imported with `import qs.services`.
 - `components/*.qml` — shared UI, imported with `import qs.components`.
 - `panels/<Key>Panel.qml` — lazy panels. Key → file: `launcher` → `panels/LauncherPanel.qml`.
@@ -32,6 +33,8 @@ Use these terms consistently in code, docs, and UI:
 - `scripts/`:
   - `run.sh` — low-memory launcher (`MALLOC_ARENA_MAX=2`, `GLIBC_TUNABLES=glibc.malloc.hugetlb=0`).
   - `cliphist-thumbs.sh` + `magick-policy/policy.xml` — sandboxed ImageMagick thumbnails.
+  - `locked-start.sh` — crash supervisor for `hyprland --locked-cmd`: restarts the shell locked on unexpected exit and falls back to `hyprlock` after repeated fast crashes, using the `$XDG_RUNTIME_DIR/dynamic-notch-lock-active` sentinel.
+  - `systemd/hyprland-tty1.service` — unit that starts the locked Hyprland session on tty1.
   - `sudo-askpass.sh` — deferred FIFO bridge for `Auth.qml`.
 - `native/` — experimental C++20/GLES3 prototype; not the active shell.
 
@@ -80,7 +83,7 @@ Do not rename or break these properties/signals — `Island.qml`, panels, and Li
 - `Notifs`: `list`, `unread`, `dnd`, signal `popup(n)`, `markRead()`, `dismiss(n)`, `invoke(n, actionId)`, `clear()`. Item: `{ id, appName, appIcon, image, summary, body, time, urgency, actions }`.
 - `Weather`: `ready`, `temp`, `icon`, `iconColor`, `desc`, `city`, `hourly`, `daily`, `refresh()`, `setLocation()`, `searchCities()`.
 - `Apps`: `pins`, `allEntries`, `launch(entry)`, `togglePin(id)`, `score(entry)`.
-- `Timers`: `running`, `paused`, `mode` (`"timer"` / `"stopwatch"`), `progress`, `display`, `compactDisplay`, signal `finished()`.
+- `Timers`: `running`, `paused`, `mode` (`"timer"` / `"stopwatch"`), `totalSec`, `remainSec`, `elapsedSec`, `progress`, `display`, `compactDisplay`, `setMode(mode)`, `setPreset(s)`, `addSeconds(d)`, `toggleStart()`, `reset()`, `addLap()`, signal `finished()`. **The stopwatch has no UI entry point** — `TimerPanel` is timer-only and must not change `mode` on open.
 - `Recorder`: `recording`, `counting`, `selectingRegion`, `elapsed`, `elapsedText`, `stop()`, `start(monitorName, forceTarget)`; signals `countdownStarted`, `countdownTick`, `countdownCancelled`, `recordingStarted`, `recordingSaved(filePath, durationText)`.
 - `Audio`: `ready`, `volume`, `muted`, `icon`, `sinkName`, `sinkIcon`, `micMuted`, `micInUse`; `setVolume`, `step`, `toggleMute`, `toggleMic`, `cycleSink`; signals `volumeStepped`, `micMuteToggled`, `sinkSwitched`.
 - `Media`: `player`, `playing`, `trackTitle`, `trackArtist`, `trackArtUrl`, `trackAccent`, `activeConsumers`; `togglePlay`, `next`, `prev`; signals `skipRequested`, `trackChanged`.
@@ -91,6 +94,7 @@ Do not rename or break these properties/signals — `Island.qml`, panels, and Li
 - `Devices`: `devices`, `count`, `connected`, `devicesOf(kind)`, `countOf(kind)`, `isConnected(kind)`, `typeInfo(kind)`, signal `deviceChanged(kind, name, connected, icon, id)` (configured declaratively in `DeviceTypes.qml`).
 - `Clock`: shared tick for all clock consumers.
 - `HyprConf`: `windowOpen`, `activeCategory`, `openWindow(category)`, `toggleWindow(category)`, `closeWindow()`; Hyprland options/monitors/keybinds sync.
+- `Lock`: `locked`, `unlocking`, `startupLock`, `password`, `authenticating`, `errorMessage`, `mediaExpanded`, `lyricsOpen`, `lyricsText`, `lyricsLoading`, `avatarUrl`, `networkIcon`, `wallpaperUrl`; `lock(isStartup)`, `submit()`, `beginUnlock()`, `finishUnlock()`, `unlock()`, `toggleMediaExpanded()`, `toggleLyrics()`, `fetchLyrics()`; signals `authFailed`, `focusRequested`. Uses `PamContext` with the `login` config and writes the lock sentinel under `$XDG_RUNTIME_DIR`. Drives the `WlSessionLock` in `LockScreen.qml` — destroying it while locked leaves the compositor locked.
 - `Auth`: **deferred/non-functional**. Do not depend on it.
 - `Wallpapers`, `Calculator`, `FileSearch`, `Spectrum`, `Theme`, `Brightness`, `Paths`.
 
@@ -114,7 +118,11 @@ qs ipc --pid <PID> call island liveStart id label icon 0.5              # start 
 qs ipc --pid <PID> call island liveProgress id 0.8 label                # update task
 qs ipc --pid <PID> call island liveDone id true                         # finish task (auto-clears)
 qs ipc --pid <PID> call island settingsApp                              # open standalone settings window
+qs ipc --pid <PID> call island lock                                     # lock the session (WlSessionLock)
+qs ipc --pid <PID> call island isLocked                                 # query lock state
 grim -g "X,Y WxH" out.png                                               # capture screenshot
 ```
 
 When testing, wrap `qs -p .` with `timeout` so no background instance is left behind, and target it with `--pid`.
+
+Panels load lazily: a file can pass `qmllint` and still fail at runtime the first time its `Loader` becomes active. Open every affected panel via IPC, and check the instance log (`qs log --pid <PID>`) for `WARN scene` / `TypeError` before calling it verified.

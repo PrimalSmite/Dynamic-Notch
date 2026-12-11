@@ -19,10 +19,12 @@ This file gives AI coding agents and developers the context needed to work on **
 
 ```text
 .
-├── shell.qml                   # ShellRoot: wallpaper Background windows, Island per screen, lazy SettingsWindow
+├── shell.qml                   # ShellRoot: wallpaper Background windows, Island per screen, lazy SettingsWindow, LockScreen
 ├── Island.qml                  # Core window, state machine, focus grab, Live Wings, OSDs, dashboard, panel Loader
+├── LockScreen.qml              # WlSessionLock host (ext-session-lock-v1); zero surfaces while unlocked
+├── LockSurfaceContent.qml      # Per-screen lock UI: password field, media, lyrics, clock, toasts
 ├── SettingsWindow.qml          # Standalone Hyprland/system settings app (FloatingWindow)
-├── services/                   # 27 QML singletons (pragma Singleton, import qs.services)
+├── services/                   # 28 QML singletons (pragma Singleton, import qs.services)
 │   ├── Apps.qml                # DesktopEntries search, launch-frequency scoring, pinned apps
 │   ├── Audio.qml               # PipeWire default sink/source, volume/mute, mic privacy detection
 │   ├── Auth.qml                # DEFERRED: polkit registration disabled; manual FIFO only (see KNOWN-ISSUES)
@@ -39,6 +41,7 @@ This file gives AI coding agents and developers the context needed to work on **
 │   ├── IslandPrefs.qml         # Persistent preferences (XDG config)
 │   ├── Keyboard.qml            # Hyprland keyboard layout, submap, Caps Lock polling
 │   ├── LiveActivity.qml        # Priority queue for Live Wings + external IPC task slot
+│   ├── Lock.qml                # Session lock state, PAM auth, avatar/network probes, lrclib lyrics
 │   ├── Media.qml               # MPRIS tracking, title/art cleanup, lazy progress polling
 │   ├── Notifs.qml              # Notification daemon, DND, unread tracking, auto-read on focus
 │   ├── Paths.qml               # Shared XDG base directories, /proc hostname, URL encoding
@@ -50,11 +53,12 @@ This file gives AI coding agents and developers the context needed to work on **
 │   ├── Timers.qml              # Countdown timer + stopwatch with laps
 │   ├── Wallpapers.qml          # XDG-aware wallpaper scanner, selection, awww/swww/hyprpaper apply
 │   └── Weather.qml             # Open-Meteo forecast, geocoding, IP geolocation, cache
-├── components/                 # 18 shared QML components (import qs.components)
+├── components/                 # 19 shared QML components (import qs.components)
 │   ├── AudioWave.qml           # 4-band Spectrum visualizer
 │   ├── Bar.qml                 # Progress bar / interactive slider
 │   ├── Caret.qml               # Animated text caret
 │   ├── DuoBubble.qml           # DEFERRED: detached secondary Live Activity bubble
+│   ├── GlassSurface.qml        # Frosted surface sampling a shared pre-blurred backdrop
 │   ├── Icon.qml                # Material Symbols Rounded wrapper
 │   ├── LiveSlotContent.qml     # Renderer for Live Activity slot kinds
 │   ├── LiveWing.qml            # Left/right notch wing container
@@ -75,7 +79,7 @@ This file gives AI coding agents and developers the context needed to work on **
 │   ├── MixerPanel.qml          # Audio mixer & sink/source switcher (dock)
 │   ├── SysmonPanel.qml         # CPU/mem/net/process monitor (dock)
 │   ├── RecorderPanel.qml       # Screen recorder controls & viewfinder (dock)
-│   ├── TimerPanel.qml          # Interactive ruler timer & stopwatch (dock)
+│   ├── TimerPanel.qml          # Interactive ruler timer (stopwatch mode is not reachable from the UI)
 │   ├── WallpaperPanel.qml      # Wallpaper carousel & folder selector (dock)
 │   ├── ClipboardPanel.qml      # cliphist text & image history (dock)
 │   ├── NotesPanel.qml          # Markdown scratchpad (placeholder, dock)
@@ -88,12 +92,14 @@ This file gives AI coding agents and developers the context needed to work on **
 ├── scripts/
 │   ├── run.sh                  # Low-memory launcher
 │   ├── cliphist-thumbs.sh      # Clipboard image thumbnails + pruning
+│   ├── locked-start.sh         # Lockscreen crash supervisor for hyprland --locked-cmd
 │   ├── magick-policy/policy.xml# Strict ImageMagick decode policy
-│   └── sudo-askpass.sh         # DEFERRED: FIFO bridge for Auth.qml
+│   ├── sudo-askpass.sh         # DEFERRED: FIFO bridge for Auth.qml
+│   └── systemd/
+│       └── hyprland-tty1.service # Locked Hyprland session on tty1
 └── docs/
     ├── PANELS.md               # Architecture, panel contract, service contracts
-    ├── KNOWN-ISSUES.md         # Deferred features and non-functional areas
-    └── FEATURES-PROPOSAL.md    # Internal design proposal (not a commitment)
+    └── KNOWN-ISSUES.md         # Deferred features and non-functional areas
 ```
 
 ---
@@ -175,16 +181,19 @@ Target name: `island` (`qs -p . ipc call island <command> [args...]`, or `qs ipc
 - **System & capture:** `dnd`, `record`, `refreshWeather`, `toggleKeepAwake`, `toggleNightLight`, `cycleCpuProfile`, `setCpuProfile <profile>`, `screenshotRegion`, `screenshotFull`, `screenshotTaken <mode>`
 - **Settings app:** `settingsApp`, `openSettingsCategory <category>`
 - **External Live Activity:** `liveStart <id> <label> <icon> <progress>`, `liveProgress <id> <progress> <label>`, `liveDone <id> <ok>`, `liveClear <id>`
+- **Session lock:** `lock`, `isLocked` (returns whether the session lock is currently engaged)
 - **Deferred:** `askpass <msg> <actionId> <replyFile>` is non-functional; see `docs/KNOWN-ISSUES.md`.
 
 ---
 
 ## 6. Current Repository State
 
-- **Latest commit:** `cda336c` (`feat: full perimeter rim glow and 3-state settings selector`).
-- **Working tree:** `SettingsWindow.qml` and `services/HyprConf.qml` contain pre-existing WIP changes. Do not discard them. New documentation and path/translation fixes are uncommitted as well; inspect `git status` before starting.
+- **Latest commit:** `a75e7db` (`feat: new lockscreen`), on top of `4989a30` (`feat: lockscreen redesign`).
+- **Working tree:** expect the P0 correctness pass and doc sync to be uncommitted. Inspect `git status` before starting; do not discard unrelated changes.
+- **Session lock:** `LockScreen.qml` + `LockSurfaceContent.qml` + `services/Lock.qml`. `WlSessionLock` creates no surfaces while unlocked. PAM config is `login` from `/etc/pam.d`; a runtime sentinel at `$XDG_RUNTIME_DIR/dynamic-notch-lock-active` lets `scripts/locked-start.sh` tell an unlock exit from a crash.
 - **Deferred:** polkit/sudo askpass (`Auth.qml`, `AuthPanel.qml`; automatic polkit registration is disabled), Duo Live Activity (`DuoBubble.qml`). See `docs/KNOWN-ISSUES.md`.
 - **Notes** are an intentional placeholder, not a service.
+- **Stopwatch:** `Timers` supports `"timer"` / `"stopwatch"` with laps, but no panel switches mode — the stopwatch is only reachable through `Timers.setMode("stopwatch")` from outside the UI. `TimerPanel` is timer-only and must not mutate `Timers.mode` on open.
 - **Docs must stay in sync:** when adding a service/panel/component, update this file, `docs/PANELS.md`, and the README feature list.
 
 ---
@@ -204,10 +213,11 @@ grim -g "X,Y WxH" /tmp/test.png
 ```
 
 - Use `qs ipc --pid "$PID"` so tests target the test instance, not the user's running shell.
+- Panels load lazily: open one (`call island open <panel>`) before concluding a panel file is clean; a panel with a runtime error never loads until its `Loader` becomes active.
 - For QML changes, verify on a real Hyprland session; `qmllint` is useful for syntax but does not know Quickshell types.
 - Idle CPU must stay near 0%. Check with `pidstat -p "$(pgrep -n qs)" 1 30`.
 - Test both single-monitor and multi-monitor, scale `0.75` / `1.15` / `2.0`, and fullscreen/game mode.
-- After editing docs, check that the counts and paths in this file still match the tree.
+- After editing docs, check that the counts and paths in this file still match the tree. `docs/FEATURES-PROPOSAL.md` is gitignored and may be absent.
 
 If modifying `native/` instead of the Quickshell files:
 

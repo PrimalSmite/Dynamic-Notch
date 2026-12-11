@@ -141,6 +141,11 @@ Dynamic Notch is a Dynamic Island and control center for Wayland (**Hyprland**),
     - Minimal Markdown scratchpad persisted under `${XDG_STATE_HOME:-~/.local/state}/dynamic-notch/notes/`. No search or quick-capture yet.
   - **Power Menu (`power`)**:
     - Lock screen, suspend, logout, reboot, and power off with confirmation.
+  - **Session Lock Screen**:
+    - Native `ext-session-lock-v1` lock surface (`LockScreen.qml`), created only while locked — zero surfaces, GPU and CPU cost when unlocked.
+    - PAM password prompt with inline error handling, user avatar, live clock, network status, and a compact notification log.
+    - Media card with album art, playback controls, and a lyrics view fetched from [lrclib.net](https://lrclib.net).
+    - `scripts/locked-start.sh` supervises the lock: if the shell crashes while locked it restarts locked, and falls back to `hyprlock` after repeated fast crashes. `scripts/systemd/hyprland-tty1.service` wires it into a boot-time locked session.
   - **Standalone Settings App**:
     - Hyprland/system settings window (`SettingsWindow.qml`): monitors, layout, decoration, input, keybinds, and Island/UI options, with live `hyprctl` apply.
   - **Gamepad OSD**:
@@ -165,11 +170,13 @@ Dynamic Notch is a Dynamic Island and control center for Wayland (**Hyprland**),
 - `hyprsunset` (optional, night light color temperature)
 - `curl` (weather API and IP geolocation)
 - `libnotify` (`notify-send` for desktop toast notifications)
-- `python3` (Hyprland settings sync and keybind editing)
+- `python3` (Hyprland settings sync, keybind editing, and the lock-screen lyrics lookup)
 - `xdg-user-dirs` (resolve XDG Pictures/Videos directories)
 - `awww`, `swww`, or `hyprpaper` (optional; apply wallpapers)
-- `zenity` or `kdialog` (optional; wallpaper folder/file picker)
+- `zenity` or `kdialog` (optional; wallpaper folder/file picker; the panel shows a hint when neither is installed)
 - `brightnessctl` or `ddcutil` (optional; display brightness)
+- PAM (`/etc/pam.d/login`) (session unlock; `Quickshell.Services.Pam`)
+- `hyprlock` (optional; fallback used by `scripts/locked-start.sh` after repeated shell crashes while locked)
 - A system polkit agent such as `hyprpolkitagent` (required for polkit prompts; the built-in prompt is deferred)
 
 ### Recommended Fonts
@@ -318,7 +325,9 @@ bind = , XF86AudioPrev,        exec, qs -p ~/.config/quickshell/dynamic-notch ip
 - **Polkit / sudo askpass** (`auth`) is non-functional and shelved. Its polkit-agent registration is disabled so the shell cannot intercept system prompts; use the desktop's normal polkit agent.
 - **Duo Live Activity** is disabled; inline wings are the supported layout.
 - **Notes** are a placeholder, not a service.
-- Optional tools (`cava`, `cliphist`, `gpu-screen-recorder`, `hyprsunset`, `grim`/`slurp`, wallpaper daemons) must degrade gracefully when missing.
+- **Stopwatch** mode exists in `Timers` and renders in Live Activity, but no panel switches to it yet.
+- Optional tools (`cava`, `cliphist`, `gpu-screen-recorder`, `hyprsunset`, `grim`/`slurp`, `zenity`/`kdialog`, wallpaper daemons) must degrade gracefully when missing.
+- **Reloading while locked is unsafe.** A config reload destroys the `WlSessionLock` while the compositor stays locked, which can strand the session. Lock/unlock cycles are fine; avoid `qs` reload in a locked state until this is hardened.
 
 See [docs/KNOWN-ISSUES.md](docs/KNOWN-ISSUES.md) for details.
 

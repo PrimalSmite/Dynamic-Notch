@@ -1,7 +1,7 @@
 # Handoff Context: Dynamic Notch (Quickshell / Hyprland)
 
 > Compact project context, recent work, current WIP, and deferred backlog.
-> Updated: `2026-12-01`, `main`, `HEAD = cda336c` (working tree has uncommitted changes).
+> Updated: `2026-12-11`, `main`, `HEAD = a75e7db` (working tree has uncommitted changes).
 
 ---
 
@@ -24,21 +24,29 @@
 - **Panel contract:** `host`, `wantsKeyboard`, optional `wantsTextInput`, `implicitHeight <= Theme.px(460)`. Lazy-loaded through `Loader`.
 - **Zero-idle CPU:** continuous work (`cava` spectrum, MPRIS progress) uses `activeConsumers` reference counting and must be 0% when hidden.
 - **Motion:** `Spring {}` for geometry, cubic fades for opacity/color, enter slower than exit. Do not animate `Shape` tessellation during notch resize.
-- **Testing:** run with `timeout 15s qs -p .` (or `./scripts/run.sh`), target the test instance with `qs ipc --pid "$PID"`.
+- **Session lock:** `WlSessionLock` in `LockScreen.qml` owns the ext-session-lock-v1 surface; `Lock.locked` drives it and `LockSurfaceContent.qml` renders per screen. Never destroy a `WlSessionLock` while locked — the compositor stays locked and the session can lock out. Panels still receive `panel === "auth"` cleanup calls, but `"auth"` is not in `validPanels`, so `AuthPanel` is unreachable.
+- **Testing:** run with `timeout 15s qs -p .` (or `./scripts/run.sh`), target the test instance with `qs ipc --pid "$PID"`. Open each panel through IPC before claiming it works — panels are lazy and a broken one stays hidden until loaded.
 
 ---
 
 ## 3. Recently Completed
 
 - Full-perimeter rim glow and 3-state settings selector (`cda336c`).
+- Session lock (`a75e7db`, `4989a30`): `LockScreen.qml` (`WlSessionLock`, zero surfaces while unlocked), `LockSurfaceContent.qml` (password field, media card, lrclib lyrics, clock, toasts), `services/Lock.qml` (PAM `login`, avatar/network probes, runtime sentinel), `scripts/locked-start.sh` (crash supervisor with `hyprlock` fallback) and `scripts/systemd/hyprland-tty1.service`.
 - P1 performance work: async `FileView` in `Keyboard`/`SysInfo`, lazy `Loader` in `LiveSlotContent`, paused `RollingClock`, clipboard restart guard, lazy backdrop, shared `Clock`.
 - Standalone `SettingsWindow.qml` + `services/HyprConf.qml` (10 categories, search, live `hyprctl`, Lua config sync). Still WIP.
-- New ILAs: gamepad connect/disconnect, USB drive connect/disconnect (`services/UsbDrives.qml`, pref `liveUsbOsd`), recording countdown redesign, "recording saved".
+- New ILAs: gamepad connect/disconnect, USB drive connect/disconnect (`services/DeviceTypes.qml` `kind: "usb"`, pref `liveUsbOsd`), recording countdown redesign, "recording saved".
 - **This pass (uncommitted):**
   - XDG-aware paths in `Wallpapers`, `NotesPanel`, and `HyprConf`; wallpaper URL encoding fixed (`#`, `?`, spaces); wallpaper cache migration from legacy files.
   - Notes storage moved to `${XDG_STATE_HOME:-~/.local/state}/dynamic-notch/notes/` with atomic writes and migration.
   - English UI label cleanup (DND, recorder, settings actions, notes).
   - Docs rewritten/updated in English; `docs/KNOWN-ISSUES.md` added; Auth marked deferred.
+- **P0 correctness pass (uncommitted):**
+  - `TimerPanel` no longer mutates `Timers.mode` on open; it switches to `timer` only on an explicit action, so a paused stopwatch survives opening the panel.
+  - `NotesPanel` writes to the path captured when the edit was scheduled (`_pendingSavePath`) and ignores stale `cat` results (`_readTarget`), so switching notes quickly can no longer write one note's text into another.
+  - `WallpaperPanel` always claims text input while open (the search field is its focus target) and no longer hijacks ←/→ inside a non-empty query; `Wallpapers` probes once for `zenity`/`kdialog` and shows a hint instead of silently doing nothing.
+  - `NotificationsPanel` renders up to two notification-provided `actions` per card.
+  - Clear All deliberately has no confirmation and is not tracked as a problem.
 
 ---
 
@@ -56,6 +64,7 @@
 - **Polkit / sudo askpass (`Auth.qml`, `AuthPanel.qml`) is non-functional.** The prompt never appears. Its automatic polkit-agent registration is disabled so the shell cannot swallow system requests; only the manual FIFO path remains. Use the desktop polkit agent. See `docs/KNOWN-ISSUES.md`.
 - **Duo Live Activity (`DuoBubble.qml`) is disabled.** `isDuo` is hard-coded `false`; `setLiveActivityStyle()` forces `inline`.
 - **Notes are a placeholder**, not a service. Do not build features on top without extracting one first.
+- **Stopwatch is not reachable from the UI.** `Timers` implements `"stopwatch"` mode with laps, and `LiveActivity`/`LiveSlotContent` render it, but no panel calls `Timers.setMode("stopwatch")`. `TimerPanel` is timer-only; finish the stopwatch UI or hide the mode entirely.
 - **Duo preference key must stay** for backward compatibility with existing `preferences.json`.
 
 ---
@@ -64,10 +73,7 @@
 
 ### P0 — correctness/data loss
 
-- Verify `NotesPanel` debounce flush on panel close/switch (atomic write added, but the timer can still fire against a stale `currentPath`).
-- `WallpaperPanel`: confirm `searchInput` does not steal global hotkeys; folder/file picker fallbacks.
-- `NotificationsPanel`: add confirmation for Clear All; render notification `actions` in the panel.
-- `TimerPanel`: opening the panel forces `Timers.mode = "timer"`, which discards a running stopwatch. Do not mutate global mode on open.
+**Empty.** The previous P0 items were resolved in the P0 correctness pass (see §3). Add a new entry here only for a real data-loss/correctness bug.
 
 ### P1 — performance/memory
 
@@ -107,6 +113,7 @@
 | Clipboard thumbs | `${XDG_CACHE_HOME:-~/.cache}/dynamic-notch/cliphist-thumbs/` |
 | Wallpaper state | `${XDG_CACHE_HOME:-~/.cache}/dynamic-notch/wallpaper` + `wallpaper-dir` |
 | Recordings | `${XDG_VIDEOS_DIR:-$(xdg-user-dir VIDEOS || ~/Videos)}/Recordings` |
+| Lock sentinel | `$XDG_RUNTIME_DIR/dynamic-notch-lock-active` (runtime only; present while locked) |
 
 Legacy wallpaper files (`~/.cache/dynamic-notch-wallpaper`, `~/.cache/dynamic-notch-walldir`) are read once for migration only.
 
@@ -116,6 +123,6 @@ Legacy wallpaper files (`~/.cache/dynamic-notch-wallpaper`, `~/.cache/dynamic-no
 
 1. `git status` / `git diff` — understand the uncommitted WIP.
 2. Read `AGENTS.md`, `docs/PANELS.md`, `docs/KNOWN-ISSUES.md`.
-3. Pick one item from P0/P2; avoid unrelated refactors of `Island.qml`.
+3. Pick one item from P2 (P0 is empty); avoid unrelated refactors of `Island.qml`.
 4. Verify with `timeout 15s qs -p .`, IPC calls, `grim`, and idle CPU measurement.
 5. Update docs and the README feature list when behavior changes.
