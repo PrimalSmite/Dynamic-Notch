@@ -14,6 +14,10 @@ Item {
     property string currentTitle: "Note"
     property string currentPath: ""
     property bool _loadingContent: false
+    // Path the debounced text belongs to, and the note currently being read back.
+    // Both guard against async races when the user switches notes quickly.
+    property string _pendingSavePath: ""
+    property string _readTarget: ""
 
     implicitWidth: Theme.px(560)
     implicitHeight: row.implicitHeight
@@ -32,14 +36,21 @@ Item {
         listProc.running = true;
     }
 
+    // Flush a pending debounced edit before the target path changes, so the text is
+    // always written to the note it was typed into (not to the newly selected one).
+    function flushPendingSave() {
+        if (!saveDebounce.running) return;
+        saveDebounce.stop();
+        saveCurrent();
+    }
+
     function openNote(n) {
         if (!n) return;
-        if (saveDebounce.running) {
-            saveDebounce.stop();
-            saveCurrent();
-        }
+        flushPendingSave();
         currentTitle = n.title;
         currentPath = n.path;
+        _readTarget = n.path;
+        readProc.running = false;
         readProc.command = ["cat", "--", n.path];
         readProc.running = true;
     }
@@ -52,10 +63,7 @@ Item {
     }
 
     function createNote() {
-        if (saveDebounce.running) {
-            saveDebounce.stop();
-            saveCurrent();
-        }
+        flushPendingSave();
         const name = "Note_" + Qt.formatDateTime(new Date(), "hhmmss_zzz");
         const path = notesDir + "/" + name + ".md";
         currentTitle = name;
@@ -76,6 +84,8 @@ Item {
     function deleteCurrent() {
         if (!currentPath) return;
         saveDebounce.stop();
+        _pendingSavePath = "";
+        _readTarget = "";
         Quickshell.execDetached(["rm", "-f", "--", currentPath]);
         currentPath = "";
         currentTitle = "";
@@ -86,20 +96,21 @@ Item {
     }
 
     function saveCurrent() {
-        if (!currentPath) return;
+        // Write to the path captured when the edit was scheduled, not to whatever
+        // `currentPath` happens to be when the timer fires.
+        const target = _pendingSavePath !== "" ? _pendingSavePath : currentPath;
+        _pendingSavePath = "";
+        if (!target) return;
         // Write to a temp file first so a crash or a closed panel never truncates an existing note.
         Quickshell.execDetached([
             "sh", "-c",
             "mkdir -p \"$1\" && tmp=\"$3.tmp.$$\" && printf '%s' \"$2\" > \"$tmp\" && mv -f \"$tmp\" \"$3\"",
-            "_", notesDir, editor.text, currentPath
+            "_", notesDir, editor.text, target
         ]);
     }
 
     Component.onDestruction: {
-        if (saveDebounce.running) {
-            saveDebounce.stop();
-            saveCurrent();
-        }
+        flushPendingSave();
     }
 
     Process {
@@ -145,6 +156,9 @@ Item {
         id: readProc
         stdout: StdioCollector {
             onStreamFinished: {
+                // Drop stale reads: if another note was selected while `cat` was running,
+                // inserting this text would overwrite the new note on the next save.
+                if (root._readTarget !== root.currentPath) return;
                 root._loadingContent = true;
                 editor.text = text;
                 root._loadingContent = false;
@@ -325,8 +339,10 @@ Item {
                             if (!root._loadingContent) {
                                 if (!root.currentPath && editor.text.length > 0)
                                     root._ensureNotePath();
-                                if (root.currentPath)
+                                if (root.currentPath) {
+                                    root._pendingSavePath = root.currentPath;
                                     saveDebounce.restart();
+                                }
                             }
                         }
 

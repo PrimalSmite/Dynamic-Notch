@@ -46,9 +46,22 @@ Item {
         }
     }
 
+    // This panel is timer-only, but it must never mutate the shared Timers.mode on open:
+    // that would silently discard a paused (or running) stopwatch. Mode is switched to
+    // "timer" only on an explicit user action inside this panel.
+    function _ensureTimerMode() {
+        if (Timers.mode !== "timer") Timers.setMode("timer");
+    }
+    function _toggleTimer() {
+        _ensureTimerMode();
+        Timers.toggleStart();
+    }
+    function _resetTimer() {
+        _ensureTimerMode();
+        Timers.reset();
+    }
+
     Component.onCompleted: {
-        if (!Timers.running && Timers.mode !== "timer")
-            Timers.setMode("timer");
         rulerCanvas.requestPaint();
         pointerCanvas.requestPaint();
     }
@@ -57,10 +70,10 @@ Item {
         const t = (event.text || "").toLowerCase();
         const step = (event.modifiers & Qt.ShiftModifier) ? 300 : 60;
         if (event.key === Qt.Key_Space || event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-            Timers.toggleStart();
+            root._toggleTimer();
             event.accepted = true;
         } else if (event.key === Qt.Key_R || t === "r" || t === "к" || (Timers.running && event.key === Qt.Key_X)) {
-            Timers.reset();
+            root._resetTimer();
             event.accepted = true;
         } else if (event.key === Qt.Key_Right || event.key === Qt.Key_Up || event.key === Qt.Key_Plus || event.key === Qt.Key_Equal) {
             if (!Timers.running) {
@@ -292,7 +305,7 @@ Item {
                     hoverEnabled: true
                     enabled: !Timers.running
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: Timers.toggleStart()
+                    onClicked: root._toggleTimer()
                 }
             }
 
@@ -332,7 +345,7 @@ Item {
                         hoverEnabled: true
                         enabled: Timers.running
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: Timers.reset()
+                        onClicked: root._resetTimer()
                     }
                 }
 
@@ -381,7 +394,7 @@ Item {
                 MouseArea {
                     anchors.fill: parent
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: Timers.toggleStart()
+                    onClicked: root._toggleTimer()
                     onWheel: w => {
                         const delta = w.angleDelta.y > 0 ? 60 : -60;
                         if (!Timers.running) {

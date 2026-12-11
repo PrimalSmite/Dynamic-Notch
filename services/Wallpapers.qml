@@ -15,6 +15,30 @@ Singleton {
     property bool active: false
     property bool scanning: false
 
+    // Folder/file pickers rely on an optional dialog tool (zenity or kdialog).
+    // Probe once at startup so the panel can explain the limitation instead of
+    // silently doing nothing when neither is installed.
+    property bool pickerAvailable: true
+    property string pickerHint: ""
+
+    Timer {
+        id: pickerHintTimer
+        interval: 4000
+        onTriggered: root.pickerHint = ""
+    }
+
+    function _showPickerHint() {
+        pickerHint = "Install zenity or kdialog to pick a folder or file";
+        pickerHintTimer.restart();
+    }
+
+    Process {
+        id: pickerProbe
+        running: true
+        command: ["sh", "-c", "command -v zenity >/dev/null 2>&1 || command -v kdialog >/dev/null 2>&1"]
+        onExited: code => { root.pickerAvailable = (code === 0); }
+    }
+
     readonly property var walls: {
         if (!selectedFolder) return allWalls;
         const prefix = selectedFolder.endsWith("/") ? selectedFolder : (selectedFolder + "/");
@@ -106,11 +130,19 @@ Singleton {
     }
 
     function pickFolderDialog() {
+        if (!pickerAvailable) {
+            _showPickerHint();
+            return;
+        }
         if (folderPickerProc.running) return;
         folderPickerProc.running = true;
     }
 
     function pickFileDialog() {
+        if (!pickerAvailable) {
+            _showPickerHint();
+            return;
+        }
         if (filePickerProc.running) return;
         filePickerProc.running = true;
     }

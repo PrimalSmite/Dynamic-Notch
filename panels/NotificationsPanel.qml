@@ -161,6 +161,12 @@ Item {
             delegate: Rectangle {
                 id: card
                 required property var modelData
+                // Notification-provided actions (everything except the implicit "default"),
+                // capped so the card keeps a predictable height.
+                readonly property var acts: (card.modelData && card.modelData.actions)
+                    ? card.modelData.actions.filter(a => a && a.id !== "default" && a.text).slice(0, 2)
+                    : []
+                readonly property bool hasActs: acts.length > 0
                 width: ListView.view.width
                 height: Theme.px(68)
                 radius: Theme.px(16)
@@ -201,6 +207,7 @@ Item {
                     Column {
                         anchors.verticalCenter: parent.verticalCenter
                         width: parent.width - Theme.px(92)
+                               - (card.hasActs ? cardActions.width + Theme.px(10) : 0)
                         spacing: Theme.px(2)
 
                         Row {
@@ -242,6 +249,53 @@ Item {
                         }
                     }
 
+                    // Notification-provided action buttons (up to two)
+                    Row {
+                        id: cardActions
+                        visible: card.hasActs
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: Theme.px(6)
+
+                        Repeater {
+                            model: card.acts
+                            Rectangle {
+                                required property var modelData
+                                height: Theme.px(26)
+                                width: Math.min(actionLabel.implicitWidth + Theme.px(18), Theme.px(92))
+                                radius: height / 2
+                                color: actionMa.containsMouse ? Qt.rgba(1, 1, 1, 0.18) : Qt.rgba(1, 1, 1, 0.09)
+                                scale: actionMa.pressed ? 0.92 : 1.0
+                                Behavior on scale { Spring { epsilon: 0.01 } }
+
+                                Text {
+                                    id: actionLabel
+                                    // Size to the text and let the anchors centre it. Setting an
+                                    // explicit width here would move the anchor to that box's
+                                    // origin and knock the label off-centre inside the pill.
+                                    anchors.centerIn: parent
+                                    elide: Text.ElideRight
+                                    textFormat: Text.PlainText
+                                    text: parent.modelData.text
+                                    color: Theme.text
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: Theme.fpx(10)
+                                    font.weight: Font.DemiBold
+                                }
+
+                                MouseArea {
+                                    id: actionMa
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: mouse => {
+                                        mouse.accepted = true;
+                                        Notifs.invoke(card.modelData, parent.modelData.id);
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     Item {
                         anchors.verticalCenter: parent.verticalCenter
                         width: Theme.px(26); height: width
@@ -257,7 +311,7 @@ Item {
                 MouseArea {
                     id: cardMa
                     anchors.fill: parent
-                    anchors.rightMargin: Theme.px(40)
+                    anchors.rightMargin: Theme.px(40) + (card.hasActs ? cardActions.width + Theme.px(12) : 0)
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
                     onClicked: Notifs.invoke(card.modelData, "default")

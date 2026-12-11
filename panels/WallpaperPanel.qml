@@ -10,7 +10,9 @@ Item {
     id: root
     property var host: null
     property bool wantsKeyboard: true
-    property bool wantsTextInput: searchInput.activeFocus
+    // The search field is this panel's focus target (see focusInput()), so printable
+    // keys belong to it — Island must not treat them as global hotkeys.
+    property bool wantsTextInput: true
     property int selectedIndex: 0
 
     property string query: ""
@@ -169,7 +171,12 @@ Item {
                     selectionColor: Theme.controlFill
                     cursorDelegate: Caret {}
                     clip: true
-                    Keys.onPressed: event => root.handleKey(event)
+                    Keys.onPressed: event => {
+                        // Let the caret move inside a non-empty query instead of scrubbing the carousel.
+                        if ((event.key === Qt.Key_Left || event.key === Qt.Key_Right) && text.length > 0)
+                            return;
+                        root.handleKey(event);
+                    }
                     onTextChanged: {
                         root.query = text;
                         root.selectedIndex = 0;
@@ -374,9 +381,9 @@ Item {
                 anchors.right: counterText.left
                 anchors.rightMargin: Theme.px(12)
                 anchors.verticalCenter: parent.verticalCenter
-                text: root.selectedFileName
+                text: Wallpapers.pickerHint !== "" ? Wallpapers.pickerHint : root.selectedFileName
                 elide: Text.ElideMiddle
-                color: Theme.text3
+                color: Wallpapers.pickerHint !== "" ? Theme.warn : Theme.text3
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.px(10)
             }
