@@ -24,6 +24,10 @@ Singleton {
     property string lastPreview: ""
     property string lastUrl: ""
     property string lastColorHex: ""
+    // Re-copy promotion state: cliphist keeps the old row when the same content
+    // is copied again, so the stale id is pruned once the new top row shows up.
+    property string _promoteId: ""
+    property string _promotePreview: ""
 
     signal copied()
 
@@ -71,7 +75,57 @@ Singleton {
         if (!available || !entry || !/^\d+$/.test(String(entry.id)))
             return;
         suppressCopied(1500);
+        _promoteId = String(entry.id);
+        _promotePreview = String(entry.preview || "");
+        // Move the row to the top immediately; the cliphist refresh below keeps
+        // the persisted order in sync.
+        promote(entry);
+        // Optimistic feedback: the panel closes and the OSD shows before the
+        // fresh copy is registered by cliphist.
+        lastKind = entry.isImage ? "image" : "text";
+        lastUrl = "";
+        lastColorHex = "";
+        lastPreview = entry.isImage ? "Image Copied"
+            : (String(entry.text || "").length > 18 ? (String(entry.text).slice(0, 17).trim() + "…") : String(entry.text || ""));
+        copied();
         Quickshell.execDetached(["sh", "-c", "printf '%s' \"$1\" | cliphist decode | wl-copy", "_", String(entry.id)]);
+        promoteTimer.restart();
+    }
+
+    function promote(entry) {
+        if (!entry || entries.length === 0)
+            return;
+        const id = String(entry.id);
+        if (String(entries[0].id) === id)
+            return;
+        const kept = [entry];
+        for (let i = 0; i < entries.length; i++) {
+            if (String(entries[i].id) !== id)
+                kept.push(entries[i]);
+        }
+        entries = kept;
+    }
+
+    // cliphist stores every copy as a new entry, so re-copying an old item would
+    // leave the original behind as a duplicate. Drop the stale row once the fresh
+    // copy is registered at the top.
+    function flushPromotion(list) {
+        const stale = _promoteId;
+        const preview = _promotePreview;
+        _promoteId = "";
+        _promotePreview = "";
+        if (!stale || !list || list.length === 0)
+            return;
+        if (String(list[0].id) === stale)
+            return;
+        if (String(list[0].preview) !== preview)
+            return;
+        for (let i = 0; i < list.length; i++) {
+            if (String(list[i].id) === stale) {
+                remove(list[i]);
+                return;
+            }
+        }
     }
 
     function remove(entry) {
@@ -222,6 +276,21 @@ Singleton {
         onTriggered: if (root.surfaceOpen) root.refresh()
     }
 
+    // Give wl-copy + the cliphist watcher time to register the new entry, then
+    // re-read the history so the promoted item is really first.
+    Timer {
+        id: promoteTimer
+        interval: 900
+        onTriggered: {
+            if (root.surfaceOpen) {
+                root.pending = false;
+                root.refresh();
+            } else {
+                root.dirty = true;
+            }
+        }
+    }
+
     Process {
         id: wipeProc
         command: ["cliphist", "wipe"]
@@ -242,9 +311,46 @@ Singleton {
         id: thumbProc
         command: ["sh", root.thumbScript]
         onExited: {
+            thumbExistsProc.command = ["sh", "-c", "ls -1 " + "'" + root.thumbDir + "'" + " 2>/dev/null || true"];
+            thumbExistsProc.running = true;
             listProc._runGen = root._gen;
             listProc.running = true;
         }
+    }
+
+    // Largest cliphist id whose thumbnail PNG is already materialized in the cache
+    // directory. Read once per generation pass; -1 means "unknown, keep all".
+    property int thumbReadyId: -1
+
+    // Existence check for cached thumbnails runs asynchronously through a process,
+    // so re-scan the cache after each thumbnail pass (see thumbScan).
+    Process {
+        id: thumbExistsProc
+        stdout: StdioCollector {
+            onStreamFinished: {
+                const lines = String(text).split("\n");
+                let max = -1;
+                for (let i = 0; i < lines.length; i++) {
+                    const im = /^(\d+)\.png$/.exec(lines[i].trim());
+                    if (im !== null && Number(im[1]) > max)
+                        max = Number(im[1]);
+                }
+                root.thumbReadyId = max;
+            }
+        }
+    }
+
+    // Only hand the panel a thumbnail URL when the file is very likely present:
+    // cliphist ids grow monotonically and the thumbnail script warms a whole
+    // snapshot per run, so ids above the newest cached thumb are still pending.
+    // A missing file would otherwise spam "Cannot open" warnings in the Image.
+    function thumbFor(id) {
+        const n = Number(id);
+        if (!isFinite(n))
+            return "";
+        if (thumbReadyId < 0 || n <= thumbReadyId)
+            return thumbDir + id + ".png";
+        return "";
     }
 
     Process {
@@ -286,10 +392,11 @@ Singleton {
                         isImage: isImage,
                         label: label,
                         sizeLabel: sizeLabel,
-                        thumb: isImage ? root.thumbDir + id + ".png" : ""
+                        thumb: isImage ? root.thumbFor(id) : ""
                     });
                 }
                 root.entries = out;
+                root.flushPromotion(out);
                 if (root.pending) {
                     root.pending = false;
                     if (root.surfaceOpen)
