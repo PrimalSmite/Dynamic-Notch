@@ -60,6 +60,14 @@ Singleton {
         onTriggered: root.finishUnlock()
     }
 
+    function _syncSentinel(active) {
+        const dir = Quickshell.env("XDG_RUNTIME_DIR") || "/tmp";
+        const path = dir + "/dynamic-notch-lock-active";
+        sentinelProc.running = false;
+        sentinelProc.command = active ? ["touch", path] : ["rm", "-f", path];
+        sentinelProc.running = true;
+    }
+
     function lock(isStartup) {
         unlockFinishTimer.stop();
         if (locked && !unlocking) {
@@ -75,6 +83,7 @@ Singleton {
         mediaExpanded = false;
         lyricsOpen = false;
         _setMediaConsumer(true);
+        _syncSentinel(true);
         Media.sync();
         Keyboard.pollCaps();
         netCheckProc.running = false;
@@ -105,6 +114,7 @@ Singleton {
         mediaExpanded = false;
         lyricsOpen = false;
         _setMediaConsumer(false);
+        _syncSentinel(false);
         locked = false;
     }
 
@@ -297,6 +307,10 @@ Singleton {
                 if (ic) root.networkIcon = ic;
             }
         }
+    }
+
+    Process {
+        id: sentinelProc
     }
 
     Process {

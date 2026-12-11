@@ -1,0 +1,33 @@
+[Unit]
+Description=Hyprland Locked Session on tty1
+After=systemd-user-sessions.service plymouth-quit-wait.service systemd-logind.service
+Conflicts=getty@tty1.service
+
+[Service]
+Type=simple
+User=illidan
+Group=illidan
+WorkingDirectory=/home/illidan
+PAMName=login
+Environment=XDG_SESSION_TYPE=wayland
+Environment=XDG_SESSION_CLASS=user
+Environment=XDG_CURRENT_DESKTOP=Hyprland
+Environment=XDG_SEAT=seat0
+Environment=XDG_VTNR=1
+Environment=XDG_RUNTIME_DIR=/run/user/1000
+Environment=PATH=/home/illidan/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/bin
+StandardInput=tty
+StandardOutput=journal
+StandardError=journal
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+UtmpIdentifier=tty1
+UtmpMode=user
+Restart=always
+RestartSec=1s
+ExecStart=/usr/bin/start-hyprland -- --locked-cmd /home/illidan/Documents/antigravity/lucid-chandrasekhar/scripts/locked-start.sh
+
+[Install]
+WantedBy=graphical.target

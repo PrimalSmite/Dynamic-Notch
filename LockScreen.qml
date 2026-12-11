@@ -18,7 +18,7 @@ WlSessionLock {
     surface: Component {
         WlSessionLockSurface {
             id: lockSurface
-            color: "transparent"
+            color: Theme.bg
 
             LockSurfaceContent {
                 anchors.fill: parent
