@@ -19,12 +19,6 @@ Rectangle {
 
     PwObjectTracker { objects: root._rawSinks }
 
-    MouseArea {
-        anchors.fill: parent
-        acceptedButtons: Qt.NoButton
-        onWheel: w => Audio.step(w.angleDelta.y > 0 ? 0.03 : -0.03)
-    }
-
     Column {
         id: col
         width: parent.width - 2 * Theme.px(12)
@@ -110,6 +104,7 @@ Rectangle {
             tint: Audio.muted ? Theme.alert : Theme.controlFill
             interactive: true
             onMoved: v => Audio.setVolume(v)
+            onWheeled: dir => Audio.step(dir * 0.03)
         }
 
         // Audio outputs (horizontal scrollable row of pills if more than one)

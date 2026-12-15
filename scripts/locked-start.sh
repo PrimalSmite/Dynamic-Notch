@@ -14,7 +14,7 @@ crash_count=0
 last_crash=0
 
 while true; do
-    DYNAMIC_NOTCH_LOCK_ON_START=1 "$DIR/scripts/run.sh" "$@"
+    "$DIR/scripts/run.sh" "$@"
     rc=$?
 
     # Normal exit after user unlocked (sentinel removed by Lock.finishUnlock)

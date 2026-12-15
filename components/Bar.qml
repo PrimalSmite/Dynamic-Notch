@@ -9,6 +9,7 @@ Item {
     property bool interactive: false
     readonly property bool dragging: ma.pressed
     signal moved(real v)
+    signal wheeled(int direction)
 
     implicitHeight: Theme.px(6)
     readonly property real clamped: isFinite(value) ? Math.max(0, Math.min(1, value)) : 0
@@ -39,5 +40,13 @@ Item {
         }
         onPressed: e => send(e.x)
         onPositionChanged: e => { if (pressed) send(e.x); }
+        onWheel: w => {
+            if (w.angleDelta.y === 0) {
+                w.accepted = false;
+                return;
+            }
+            root.wheeled(w.angleDelta.y > 0 ? 1 : -1);
+            w.accepted = true;
+        }
     }
 }

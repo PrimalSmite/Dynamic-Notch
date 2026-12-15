@@ -6,7 +6,7 @@ import qs.services
 import qs.components
 
 // Audio mixer panel: compact audio card in Dynamic Notch style.
-// Hotkeys: ←/→ (or ↑/↓) — volume, M — mute, I — mic mute. Mouse wheel — volume (hover mic/app for per-stream).
+// Hotkeys: ←/→ (or ↑/↓) — volume, M — mute, I — mic mute. Mouse wheel — volume (hover slider).
 Item {
     id: root
     property var host: null
@@ -63,13 +63,6 @@ Item {
         return Quickshell.iconPath(ic, "audio-x-generic");
     }
 
-    // Mouse wheel over empty space changes master volume
-    MouseArea {
-        anchors.fill: parent
-        acceptedButtons: Qt.NoButton
-        onWheel: w => Audio.step(w.angleDelta.y > 0 ? 0.03 : -0.03)
-    }
-
     Column {
         id: col
         width: parent.width
@@ -88,16 +81,6 @@ Item {
             height: Theme.px(42)
             radius: Theme.px(14)
             color: Theme.card
-
-            MouseArea {
-                anchors.fill: parent
-                acceptedButtons: Qt.NoButton
-                onWheel: w => {
-                    if (!root.sourceReady) return;
-                    root.defaultSource.audio.muted = false;
-                    root.defaultSource.audio.volume = Math.max(0, Math.min(1, root.sourceVol + (w.angleDelta.y > 0 ? 0.04 : -0.04)));
-                }
-            }
 
             Row {
                 anchors.fill: parent
@@ -151,6 +134,11 @@ Item {
                         if (!root.sourceReady) return;
                         root.defaultSource.audio.muted = false;
                         root.defaultSource.audio.volume = v;
+                    }
+                    onWheeled: dir => {
+                        if (!root.sourceReady) return;
+                        root.defaultSource.audio.muted = false;
+                        root.defaultSource.audio.volume = Math.max(0, Math.min(1, root.sourceVol + dir * 0.04));
                     }
                 }
 
@@ -249,26 +237,6 @@ Item {
                                 readonly property real vol: modelData.audio ? modelData.audio.volume : 0
                                 readonly property bool muted: modelData.audio ? modelData.audio.muted : false
 
-                                MouseArea {
-                                    anchors.fill: parent
-                                    acceptedButtons: Qt.NoButton
-                                    onWheel: w => {
-                                        if (!sRow.modelData || !sRow.modelData.audio || w.angleDelta.y === 0) {
-                                            w.accepted = false;
-                                            return;
-                                        }
-                                        if ((w.modifiers & Qt.ShiftModifier) && streamScroll.contentHeight > streamScroll.height) {
-                                            w.accepted = false;
-                                            return;
-                                        }
-                                        const cur = sRow.muted ? 0 : sRow.vol;
-                                        const delta = w.angleDelta.y > 0 ? 0.04 : -0.04;
-                                        sRow.modelData.audio.muted = false;
-                                        sRow.modelData.audio.volume = Math.max(0, Math.min(1, cur + delta));
-                                        w.accepted = true;
-                                    }
-                                }
-
                                 Row {
                                     anchors.fill: parent
                                     spacing: Theme.px(8)
@@ -332,6 +300,12 @@ Item {
                                             if (!sRow.modelData.audio) return;
                                             sRow.modelData.audio.muted = false;
                                             sRow.modelData.audio.volume = v;
+                                        }
+                                        onWheeled: dir => {
+                                            if (!sRow.modelData || !sRow.modelData.audio) return;
+                                            const cur = sRow.muted ? 0 : sRow.vol;
+                                            sRow.modelData.audio.muted = false;
+                                            sRow.modelData.audio.volume = Math.max(0, Math.min(1, cur + dir * 0.04));
                                         }
                                     }
 

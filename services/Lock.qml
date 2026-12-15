@@ -269,20 +269,25 @@ Singleton {
             "done; " +
             "if [ -r \"$HOME/.local/state/caelestia/wallpaper/current\" ]; then " +
             "  printf 'WALL2:%s\\n' \"$(readlink -f \"$HOME/.local/state/caelestia/wallpaper/current\")\"; " +
-            "fi"
+            "fi; " +
+            "SENTINEL=\"${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/dynamic-notch-lock-active\"; " +
+            "[ -f \"$SENTINEL\" ] && printf 'LOCKED:1\\n'"
         ]
         stdout: StdioCollector {
             onStreamFinished: {
                 const lines = text.trim().split("\n");
                 let w1 = "";
                 let w2 = "";
+                let shouldLock = false;
                 for (let i = 0; i < lines.length; i++) {
                     const l = lines[i].trim();
                     if (l.startsWith("AVATAR:")) root.avatarUrl = Paths.fileUrl(l.substring(7));
                     else if (l.startsWith("WALL:")) w1 = l.substring(5);
                     else if (l.startsWith("WALL2:")) w2 = l.substring(6);
+                    else if (l === "LOCKED:1") shouldLock = true;
                 }
                 root.fallbackWallpaper = w1 || w2;
+                if (shouldLock) root.lock(true);
             }
         }
     }
@@ -323,12 +328,6 @@ Singleton {
         }
         onExited: {
             root.lyricsLoading = false;
-        }
-    }
-
-    Component.onCompleted: {
-        if (Quickshell.env("DYNAMIC_NOTCH_LOCK_ON_START") === "1") {
-            lock(true);
         }
     }
 
