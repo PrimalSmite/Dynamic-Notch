@@ -11,6 +11,7 @@ Singleton {
     readonly property string xdgConfigHome: Quickshell.env("XDG_CONFIG_HOME") || (homeDir + "/.config")
     readonly property string xdgStateHome: Quickshell.env("XDG_STATE_HOME") || (homeDir + "/.local/state")
     readonly property string xdgCacheHome: Quickshell.env("XDG_CACHE_HOME") || (homeDir + "/.cache")
+    readonly property string xdgDataHome: Quickshell.env("XDG_DATA_HOME") || (homeDir + "/.local/share")
 
     readonly property string configDir: xdgConfigHome + "/dynamic-notch"
     readonly property string stateDir: xdgStateHome + "/dynamic-notch"

@@ -15,6 +15,22 @@ FocusScope {
     property bool showHistory: false
     property int historyIndex: 0
     property bool filesOnly: false
+    property bool showHidden: false
+    property bool dragHovering: false
+    property int dragCount: 0
+    property string confirmDeleteId: ""
+
+    Timer {
+        id: confirmDeleteTimer
+        interval: 3000
+        repeat: false
+        onTriggered: root.confirmDeleteId = ""
+    }
+
+    function armConfirmDelete(id) {
+        confirmDeleteId = id;
+        confirmDeleteTimer.restart();
+    }
 
     implicitWidth: Theme.px(410)
     implicitHeight: col.implicitHeight
@@ -53,6 +69,11 @@ FocusScope {
             historyIndex = 0;
             showHistory = false;
             filesOnly = false;
+            showHidden = false;
+            dragHovering = false;
+            dragCount = 0;
+            confirmDeleteId = "";
+            confirmDeleteTimer.stop();
             FileSearch.clear();
             list.positionViewAtBeginning();
             searchInput.forceActiveFocus();
@@ -283,6 +304,11 @@ FocusScope {
                     root.moveSelection(-1);
                 }
                 Keys.onEscapePressed: event => {
+                    if (root.showHidden) {
+                        root.showHidden = false;
+                        event.accepted = true;
+                        return;
+                    }
                     if (root.showHistory) {
                         root.showHistory = false;
                         root._syncFileSearch();
@@ -414,7 +440,60 @@ FocusScope {
                         cursorShape: Qt.PointingHandCursor
                         onClicked: {
                             root.showHistory = !root.showHistory;
+                            if (root.showHistory) root.showHidden = false;
                             root.historyIndex = 0;
+                            searchInput.forceActiveFocus();
+                        }
+                    }
+                }
+
+                // Open hidden apps view button
+                Rectangle {
+                    id: hiddenToggleBtn
+                    visible: Apps.hiddenEntries.length > 0 || root.showHidden
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: hiddenRow.implicitWidth + Theme.px(12)
+                    height: Theme.px(26)
+                    radius: Theme.px(8)
+                    color: root.showHidden
+                           ? Qt.rgba(Theme.blue.r, Theme.blue.g, Theme.blue.b, 0.22)
+                           : (hiddenBtnMa.containsMouse ? Qt.rgba(1, 1, 1, 0.1) : Qt.rgba(1, 1, 1, 0.05))
+                    border.width: root.showHidden ? 1 : 0
+                    border.color: Qt.rgba(Theme.blue.r, Theme.blue.g, Theme.blue.b, 0.5)
+
+                    Row {
+                        id: hiddenRow
+                        anchors.centerIn: parent
+                        spacing: Theme.px(4)
+                        Icon {
+                            anchors.verticalCenter: parent.verticalCenter
+                            name: "visibility_off"
+                            size: Theme.px(14)
+                            color: root.showHidden ? Theme.blue : Theme.text2
+                        }
+                        Text {
+                            visible: Apps.hiddenEntries.length > 0
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: Apps.hiddenEntries.length
+                            color: root.showHidden ? Theme.blue : Theme.text3
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Theme.px(10)
+                            font.weight: Font.Bold
+                            font.features: { "tnum": 1 }
+                        }
+                    }
+
+                    MouseArea {
+                        id: hiddenBtnMa
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            root.showHidden = !root.showHidden;
+                            if (root.showHidden) {
+                                root.showHistory = false;
+                                root.filesOnly = false;
+                            }
                             searchInput.forceActiveFocus();
                         }
                     }
@@ -427,6 +506,144 @@ FocusScope {
             width: parent.width
             height: 1
             color: Qt.rgba(1, 1, 1, 0.08)
+        }
+
+        // ───────── AppImage / Launcher status banner ─────────
+        Rectangle {
+            id: statusBanner
+            readonly property var st: Apps.launcherStatus
+            readonly property bool isBusy: Apps.appImageBusy
+            readonly property bool isErr: !isBusy && st !== null && !st.ok
+            readonly property bool isAddedOrUpdated: !isBusy && st !== null && st.ok && (st.action === "added" || st.action === "updated")
+            readonly property bool isHiddenAction: !isBusy && st !== null && st.ok && st.action === "hidden"
+            visible: isBusy || st !== null
+            width: parent.width
+            height: Theme.px(38)
+            radius: Theme.px(10)
+            color: isErr ? Qt.rgba(Theme.red.r, Theme.red.g, Theme.red.b, 0.16)
+                 : isAddedOrUpdated ? Qt.rgba(Theme.green.r, Theme.green.g, Theme.green.b, 0.14)
+                 : isBusy ? Qt.rgba(Theme.blue.r, Theme.blue.g, Theme.blue.b, 0.14)
+                 : Qt.rgba(1, 1, 1, 0.07)
+            border.width: 1
+            border.color: isErr ? Qt.rgba(Theme.red.r, Theme.red.g, Theme.red.b, 0.45)
+                        : isAddedOrUpdated ? Qt.rgba(Theme.green.r, Theme.green.g, Theme.green.b, 0.4)
+                        : isBusy ? Qt.rgba(Theme.blue.r, Theme.blue.g, Theme.blue.b, 0.4)
+                        : Qt.rgba(1, 1, 1, 0.12)
+
+            Row {
+                anchors.left: parent.left
+                anchors.leftMargin: Theme.px(10)
+                anchors.right: statusActions.left
+                anchors.rightMargin: Theme.px(8)
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: Theme.px(8)
+
+                Icon {
+                    anchors.verticalCenter: parent.verticalCenter
+                    name: statusBanner.isBusy ? "downloading"
+                        : statusBanner.isErr ? "error_outline"
+                        : statusBanner.isAddedOrUpdated ? "check_circle"
+                        : statusBanner.isHiddenAction ? "visibility_off"
+                        : "delete_outline"
+                    size: Theme.px(16)
+                    color: statusBanner.isErr ? Theme.red
+                         : statusBanner.isAddedOrUpdated ? Theme.green
+                         : statusBanner.isBusy ? Theme.blue
+                         : Theme.text2
+                }
+
+                Text {
+                    width: parent.width - Theme.px(24)
+                    anchors.verticalCenter: parent.verticalCenter
+                    elide: Text.ElideRight
+                    text: {
+                        if (statusBanner.isBusy) return "Installing " + Apps.appImageBusyName + "...";
+                        const st = statusBanner.st;
+                        if (!st) return "";
+                        if (!st.ok) return st.error || "Operation failed";
+                        if (st.action === "added") return "Added " + (st.name || "AppImage");
+                        if (st.action === "updated") return "Updated " + (st.name || "AppImage");
+                        if (st.action === "hidden") return "Hidden " + (st.name || "app");
+                        if (st.action === "removed") return "Removed " + (st.name || "app");
+                        return "";
+                    }
+                    color: Theme.text
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.px(12)
+                    font.weight: Font.Medium
+                }
+            }
+
+            Row {
+                id: statusActions
+                anchors.right: parent.right
+                anchors.rightMargin: Theme.px(8)
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: Theme.px(4)
+
+                Rectangle {
+                    visible: statusBanner.isAddedOrUpdated || statusBanner.isHiddenAction
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: statusActionTxt.implicitWidth + Theme.px(14)
+                    height: Theme.px(24)
+                    radius: Theme.px(7)
+                    color: statusActionMa.containsMouse
+                           ? Qt.rgba(1, 1, 1, 0.18)
+                           : Qt.rgba(1, 1, 1, 0.1)
+
+                    Text {
+                        id: statusActionTxt
+                        anchors.centerIn: parent
+                        text: statusBanner.isAddedOrUpdated ? "Launch" : "Undo"
+                        color: Theme.text
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Theme.px(11)
+                        font.weight: Font.DemiBold
+                    }
+
+                    MouseArea {
+                        id: statusActionMa
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            const st = statusBanner.st;
+                            if (!st) return;
+                            if (statusBanner.isAddedOrUpdated) {
+                                Apps.launchFromStatus(st);
+                                Apps.dismissLauncherStatus();
+                                if (root.host) root.host.collapse();
+                            } else if (statusBanner.isHiddenAction) {
+                                Apps.unhideApp(st.id);
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    visible: !statusBanner.isBusy
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: Theme.px(22)
+                    height: Theme.px(22)
+                    radius: Theme.px(6)
+                    color: statusCloseMa.containsMouse ? Qt.rgba(1, 1, 1, 0.14) : "transparent"
+
+                    Icon {
+                        anchors.centerIn: parent
+                        name: "close"
+                        size: Theme.px(13)
+                        color: Theme.text2
+                    }
+
+                    MouseArea {
+                        id: statusCloseMa
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: Apps.dismissLauncherStatus()
+                    }
+                }
+            }
         }
 
         // ───────── Live calculator card ─────────
@@ -877,9 +1094,228 @@ FocusScope {
             }
         }
 
+        // ───────── Hidden apps section ─────────
+        Column {
+            id: hiddenSection
+            visible: root.showHidden
+            width: parent.width
+            spacing: Theme.px(6)
+
+            Item {
+                width: parent.width
+                height: Theme.px(24)
+
+                Text {
+                    anchors.left: parent.left
+                    anchors.leftMargin: Theme.px(6)
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "HIDDEN APPS"
+                    color: Theme.text2
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.px(10)
+                    font.weight: Font.Bold
+                    font.letterSpacing: Theme.px(0.8)
+                }
+
+                Rectangle {
+                    visible: Apps.hiddenEntries.length > 0
+                    anchors.right: parent.right
+                    anchors.rightMargin: Theme.px(4)
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: restoreAllTxt.implicitWidth + Theme.px(12)
+                    height: Theme.px(20)
+                    radius: Theme.px(6)
+                    color: restoreAllMa.containsMouse ? Qt.rgba(Theme.blue.r, Theme.blue.g, Theme.blue.b, 0.18) : "transparent"
+
+                    Text {
+                        id: restoreAllTxt
+                        anchors.centerIn: parent
+                        text: "Restore all"
+                        color: restoreAllMa.containsMouse ? Theme.blue : Theme.text3
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Theme.px(10)
+                        font.weight: Font.DemiBold
+                    }
+
+                    MouseArea {
+                        id: restoreAllMa
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            Apps.unhideAll();
+                            root.showHidden = false;
+                            searchInput.forceActiveFocus();
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                visible: Apps.hiddenEntries.length === 0
+                width: parent.width
+                height: Theme.px(72)
+                radius: Theme.px(11)
+                color: Qt.rgba(1, 1, 1, 0.04)
+
+                Text {
+                    anchors.centerIn: parent
+                    text: "No hidden applications"
+                    color: Theme.text3
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.px(12)
+                }
+            }
+
+            ListView {
+                id: hiddenList
+                visible: Apps.hiddenEntries.length > 0
+                width: parent.width
+                height: Math.min(Apps.hiddenEntries.length * Theme.px(48), Theme.px(240))
+                spacing: Theme.px(2)
+                clip: true
+                model: Apps.hiddenEntries
+
+                delegate: Rectangle {
+                    id: hidRow
+                    required property var modelData
+                    width: ListView.view.width
+                    height: Theme.px(46)
+                    radius: Theme.px(10)
+                    color: hidRowMa.containsMouse ? Qt.rgba(1, 1, 1, 0.07) : Qt.rgba(1, 1, 1, 0.03)
+
+                    MouseArea {
+                        id: hidRowMa
+                        anchors.fill: parent
+                        hoverEnabled: true
+                    }
+
+                    Row {
+                        anchors.left: parent.left
+                        anchors.leftMargin: Theme.px(12)
+                        anchors.right: hidActions.left
+                        anchors.rightMargin: Theme.px(8)
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: Theme.px(10)
+
+                        Rectangle {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: Theme.px(30)
+                            height: width
+                            radius: Theme.px(8)
+                            color: Qt.rgba(1, 1, 1, 0.06)
+
+                            IconImage {
+                                anchors.centerIn: parent
+                                implicitSize: Theme.px(20)
+                                source: Quickshell.iconPath(hidRow.modelData.icon || "application-x-executable", "application-x-executable")
+                            }
+                        }
+
+                        Text {
+                            width: parent.width - Theme.px(40)
+                            anchors.verticalCenter: parent.verticalCenter
+                            elide: Text.ElideRight
+                            text: hidRow.modelData.name || hidRow.modelData.id
+                            color: Theme.text
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Theme.px(12)
+                            font.weight: Font.DemiBold
+                        }
+                    }
+
+                    Row {
+                        id: hidActions
+                        anchors.right: parent.right
+                        anchors.rightMargin: Theme.px(10)
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: Theme.px(4)
+
+                        Rectangle {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: restoreBtnTxt.implicitWidth + Theme.px(14)
+                            height: Theme.px(24)
+                            radius: Theme.px(7)
+                            color: restoreBtnMa.containsMouse ? Qt.rgba(Theme.blue.r, Theme.blue.g, Theme.blue.b, 0.24) : Qt.rgba(1, 1, 1, 0.08)
+
+                            Text {
+                                id: restoreBtnTxt
+                                anchors.centerIn: parent
+                                text: "Restore"
+                                color: restoreBtnMa.containsMouse ? Theme.blue : Theme.text2
+                                font.family: Theme.fontFamily
+                                font.pixelSize: Theme.px(11)
+                                font.weight: Font.DemiBold
+                            }
+
+                            MouseArea {
+                                id: restoreBtnMa
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    Apps.unhideApp(hidRow.modelData.id);
+                                    if (Apps.hiddenEntries.length === 0) root.showHidden = false;
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            readonly property bool canDel: Apps.isUserDeletable(hidRow.modelData)
+                            readonly property bool confirming: root.confirmDeleteId === Apps._normId(hidRow.modelData.id)
+                            visible: canDel
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: confirming ? hidDelConfirmTxt.implicitWidth + Theme.px(12) : Theme.px(24)
+                            height: Theme.px(24)
+                            radius: Theme.px(7)
+                            color: confirming
+                                   ? Qt.rgba(Theme.red.r, Theme.red.g, Theme.red.b, 0.26)
+                                   : (hidDelMa.containsMouse ? Qt.rgba(Theme.red.r, Theme.red.g, Theme.red.b, 0.18) : "transparent")
+
+                            Icon {
+                                visible: !parent.confirming
+                                anchors.centerIn: parent
+                                name: "delete_outline"
+                                size: Theme.px(14)
+                                color: hidDelMa.containsMouse ? Theme.red : Theme.text3
+                            }
+
+                            Text {
+                                id: hidDelConfirmTxt
+                                visible: parent.confirming
+                                anchors.centerIn: parent
+                                text: "Delete?"
+                                color: Theme.red
+                                font.family: Theme.fontFamily
+                                font.pixelSize: Theme.px(10)
+                                font.weight: Font.Bold
+                            }
+
+                            MouseArea {
+                                id: hidDelMa
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    const norm = Apps._normId(hidRow.modelData.id);
+                                    if (root.confirmDeleteId === norm) {
+                                        root.confirmDeleteId = "";
+                                        confirmDeleteTimer.stop();
+                                        Apps.removeApp(hidRow.modelData);
+                                    } else {
+                                        root.armConfirmDelete(norm);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // ───────── Files-only empty / loading state ─────────
         Rectangle {
-            visible: root.isFileMode && root.items.length === 0
+            visible: !root.showHidden && root.isFileMode && root.items.length === 0
             width: parent.width
             height: Theme.px(88)
             radius: Theme.px(11)
@@ -899,10 +1335,11 @@ FocusScope {
         // ───────── Vertical application & file list ─────────
         ListView {
             id: list
-            visible: root.items.length > 0
+            visible: !root.showHidden && root.items.length > 0
             width: parent.width
             height: {
                 let maxH = Theme.px(312);
+                if (statusBanner.visible) maxH -= Theme.px(46);
                 if (root.calcResult.valid) maxH -= Theme.px(82);
                 if (root.showHistory) maxH -= Theme.px(150);
                 let totalH = 0;
@@ -1099,7 +1536,216 @@ FocusScope {
                             }
                         }
                     }
+
+                    // Hide & Delete buttons for app rows
+                    Row {
+                        id: appRowActions
+                        readonly property var appEntry: (!rowWrap.isFile && !rowWrap.isHeader) ? rowWrap.modelData.entry : null
+                        readonly property string normId: appEntry ? Apps._normId(appEntry.id) : ""
+                        readonly property bool isRealApp: appEntry !== null && normId !== "" && normId !== "dynamic-notch-settings"
+                        readonly property bool canDelete: isRealApp && Apps.isUserDeletable(appEntry)
+                        readonly property bool confirmingDel: canDelete && root.confirmDeleteId === normId
+                        visible: isRealApp && (rowWrap.selected || rowMa.containsMouse || hideBtnMa.containsMouse || delBtnMa.containsMouse || confirmingDel)
+                        anchors.right: parent.right
+                        anchors.rightMargin: Theme.px(10)
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: Theme.px(4)
+
+                        Rectangle {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: Theme.px(26)
+                            height: Theme.px(26)
+                            radius: Theme.px(7)
+                            color: hideBtnMa.containsMouse ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(1, 1, 1, 0.08)
+
+                            Icon {
+                                anchors.centerIn: parent
+                                name: "visibility_off"
+                                size: Theme.px(14)
+                                color: hideBtnMa.containsMouse ? Theme.text : Theme.text2
+                            }
+
+                            MouseArea {
+                                id: hideBtnMa
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    if (appRowActions.appEntry) {
+                                        Apps.hideApp(appRowActions.appEntry);
+                                        searchInput.forceActiveFocus();
+                                    }
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            visible: appRowActions.canDelete
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: appRowActions.confirmingDel ? delConfirmTxt.implicitWidth + Theme.px(12) : Theme.px(26)
+                            height: Theme.px(26)
+                            radius: Theme.px(7)
+                            color: appRowActions.confirmingDel
+                                   ? Qt.rgba(Theme.red.r, Theme.red.g, Theme.red.b, 0.28)
+                                   : (delBtnMa.containsMouse ? Qt.rgba(Theme.red.r, Theme.red.g, Theme.red.b, 0.18) : Qt.rgba(1, 1, 1, 0.08))
+
+                            Icon {
+                                visible: !appRowActions.confirmingDel
+                                anchors.centerIn: parent
+                                name: "delete_outline"
+                                size: Theme.px(14)
+                                color: delBtnMa.containsMouse ? Theme.red : Theme.text2
+                            }
+
+                            Text {
+                                id: delConfirmTxt
+                                visible: appRowActions.confirmingDel
+                                anchors.centerIn: parent
+                                text: "Delete?"
+                                color: Theme.red
+                                font.family: Theme.fontFamily
+                                font.pixelSize: Theme.px(10)
+                                font.weight: Font.Bold
+                            }
+
+                            MouseArea {
+                                id: delBtnMa
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    if (!appRowActions.appEntry) return;
+                                    if (appRowActions.confirmingDel) {
+                                        root.confirmDeleteId = "";
+                                        confirmDeleteTimer.stop();
+                                        Apps.removeApp(appRowActions.appEntry);
+                                    } else {
+                                        root.armConfirmDelete(appRowActions.normId);
+                                    }
+                                    searchInput.forceActiveFocus();
+                                }
+                            }
+                        }
+                    }
                 }
+            }
+        }
+
+        // ───────── Persistent Drag & Drop hint ─────────
+        Row {
+            anchors.horizontalCenter: parent.horizontalCenter
+            spacing: Theme.px(5)
+            opacity: 0.65
+
+            Icon {
+                anchors.verticalCenter: parent.verticalCenter
+                name: "install_desktop"
+                size: Theme.px(12)
+                color: Theme.text3
+            }
+
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: "Drag & drop .AppImage or executable to install"
+                color: Theme.text3
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.px(10)
+            }
+        }
+    }
+
+    // ───────── Full-panel AppImage Drag & Drop overlay ─────────
+    DropArea {
+        id: launcherDropArea
+        anchors.fill: parent
+        z: 50
+
+        onEntered: drag => {
+            const paths = Apps.extractAppImagePaths(drag.urls);
+            if (paths.length === 0) {
+                drag.accepted = false;
+                return;
+            }
+            drag.accepted = true;
+            root.dragCount = paths.length;
+            root.dragHovering = true;
+            if (root.host && typeof root.host.cancelDragExitTimer === "function") {
+                root.host.cancelDragExitTimer();
+            }
+        }
+
+        onExited: {
+            root.dragHovering = false;
+            root.dragCount = 0;
+            if (root.host && typeof root.host.scheduleDragExit === "function") {
+                root.host.scheduleDragExit();
+            }
+        }
+
+        onDropped: drop => {
+            const paths = Apps.extractAppImagePaths(drop.urls);
+            root.dragHovering = false;
+            root.dragCount = 0;
+            if (paths.length > 0) {
+                drop.accepted = true;
+                Apps.installAppImages(paths);
+                if (root.host && typeof root.host.endDragSession === "function") {
+                    root.host.endDragSession(true);
+                }
+            } else {
+                drop.accepted = false;
+                if (root.host && typeof root.host.endDragSession === "function") {
+                    root.host.endDragSession(false);
+                }
+            }
+        }
+    }
+
+    Rectangle {
+        visible: root.dragHovering
+        anchors.fill: parent
+        z: 51
+        radius: Theme.px(14)
+        color: Qt.rgba(Theme.bg.r, Theme.bg.g, Theme.bg.b, 0.9)
+        border.width: 2
+        border.color: Theme.blue
+
+        Column {
+            anchors.centerIn: parent
+            spacing: Theme.px(8)
+
+            Rectangle {
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: Theme.px(44)
+                height: Theme.px(44)
+                radius: Theme.px(12)
+                color: Qt.rgba(Theme.blue.r, Theme.blue.g, Theme.blue.b, 0.18)
+
+                Icon {
+                    anchors.centerIn: parent
+                    name: "install_desktop"
+                    size: Theme.px(24)
+                    color: Theme.blue
+                }
+            }
+
+            Text {
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: root.dragCount > 1
+                      ? ("Drop " + root.dragCount + " apps to add")
+                      : "Drop AppImage or executable to add"
+                color: Theme.text
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.px(14)
+                font.weight: Font.Bold
+            }
+
+            Text {
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: "Copies to ~/.local/share & creates launcher entry"
+                color: Theme.text2
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.px(11)
             }
         }
     }

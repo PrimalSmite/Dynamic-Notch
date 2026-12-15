@@ -35,11 +35,11 @@ PanelWindow {
     exclusiveZone: win.isGameActive ? 0 : Theme.compactH
     WlrLayershell.namespace: "dynamic-notch"
     WlrLayershell.layer: WlrLayer.Overlay
-    WlrLayershell.keyboardFocus: (mode === "dashboard" || mode === "panel")
+    WlrLayershell.keyboardFocus: (!win.dragSessionActive && (mode === "dashboard" || mode === "panel"))
                                  ? (win.trayMenuOpen ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.Exclusive)
                                  : WlrKeyboardFocus.None
     mask: Region {
-        item: win.notchHidden ? null : ((win.mode === "dashboard" || win.mode === "panel") ? outsideCatcher : notch)
+        item: win.notchHidden ? null : ((!win.dragSessionActive && (win.mode === "dashboard" || win.mode === "panel")) ? outsideCatcher : notch)
         regions: (win.mode === "compact" && !win.notchHidden && duoBubble.shown) ? [ duoBubbleMask ] : []
     }
     Region { id: duoBubbleMask; item: duoBubble.shown ? duoBubble : null }
@@ -48,7 +48,7 @@ PanelWindow {
     // avoiding a permanent full-screen framebuffer on every monitor while idle.
     LazyLoader {
         id: backdropLoader
-        active: !win.notchHidden && (win.mode === "dashboard" || win.mode === "panel")
+        active: !win.notchHidden && !win.dragSessionActive && (win.mode === "dashboard" || win.mode === "panel")
         PanelWindow {
             screen: win.modelData
             anchors {
@@ -98,7 +98,7 @@ PanelWindow {
     HyprlandFocusGrab {
         id: focusGrab
         windows: backdropLoader.item ? [win, backdropLoader.item] : [win]
-        active: (win.mode === "dashboard" || win.mode === "panel") && win.grabArmed && !win.trayMenuOpen
+        active: (win.mode === "dashboard" || win.mode === "panel") && win.grabArmed && !win.trayMenuOpen && !win.dragSessionActive
         onCleared: {
             if (!win.grabArmed || win.trayMenuOpen) return;
             if (win.panel === "auth") Auth.cancel();
@@ -222,11 +222,59 @@ PanelWindow {
         backToDashboard();
     }
 
+    property bool dragSessionActive: false
+    property bool openedForDrag: false
+
+    Timer {
+        id: dragExitTimer
+        interval: 220
+        repeat: false
+        onTriggered: win.endDragSession(false)
+    }
+
+    function beginDragOpenLauncher() {
+        dragExitTimer.stop();
+        if (!dragSessionActive) {
+            openedForDrag = (panel !== "launcher");
+        }
+        dragSessionActive = true;
+        osd = "";
+        if (panel !== "launcher") {
+            panel = "launcher";
+            loadedPanel = "launcher";
+            expanded = false;
+        }
+    }
+
+    function cancelDragExitTimer() {
+        dragExitTimer.stop();
+    }
+
+    function scheduleDragExit() {
+        if (dragSessionActive) dragExitTimer.restart();
+    }
+
+    function endDragSession(dropped) {
+        dragExitTimer.stop();
+        const wasOpenedForDrag = openedForDrag;
+        dragSessionActive = false;
+        openedForDrag = false;
+        if (dropped) {
+            armGrab();
+            focusActivePanel();
+        } else if (wasOpenedForDrag && panel === "launcher") {
+            collapse();
+        }
+    }
+
     function collapse() {
         if (activeTrayMenu) {
             try { activeTrayMenu.close(); } catch (e) {}
             activeTrayMenu = null;
         }
+        dragExitTimer.stop();
+        dragSessionActive = false;
+        openedForDrag = false;
         grabArmed = false;
         grabArmTimer.stop();
         expanded = false;
@@ -873,6 +921,22 @@ PanelWindow {
                     else if (win.mode === "osd" && win.osd !== "rec_countdown" && win.osd !== "call") osdTimer.restart();
                 }
             }
+        }
+
+        DropArea {
+            id: notchAppImageDrop
+            anchors.fill: parent
+            enabled: !win.notchHidden && win.panel !== "launcher"
+            onEntered: drag => {
+                const paths = Apps.extractAppImagePaths(drag.urls);
+                if (paths.length === 0) {
+                    drag.accepted = false;
+                    return;
+                }
+                drag.accepted = true;
+                win.beginDragOpenLauncher();
+            }
+            onExited: win.scheduleDragExit()
         }
 
         FocusScope {

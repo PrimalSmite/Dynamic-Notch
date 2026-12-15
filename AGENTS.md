@@ -93,6 +93,7 @@ This file gives AI coding agents and developers the context needed to work on **
 ├── scripts/
 │   ├── run.sh                  # Low-memory launcher
 │   ├── cliphist-thumbs.sh      # Clipboard image thumbnails + pruning
+│   ├── launcher-apps.sh        # AppImage installer, user .desktop listing, and safe removal
 │   ├── locked-start.sh         # Lockscreen crash supervisor for hyprland --locked-cmd
 │   ├── magick-policy/policy.xml# Strict ImageMagick decode policy
 │   ├── sudo-askpass.sh         # DEFERRED: FIFO bridge for Auth.qml
@@ -160,6 +161,8 @@ All paths fall back to the legacy locations when the XDG variable is unset.
 | Preferences | `${XDG_CONFIG_HOME:-~/.config}/dynamic-notch/preferences.json` |
 | Hyprland overrides | `${XDG_CONFIG_HOME:-~/.config}/dynamic-notch/hyprland-settings.json` |
 | App pins | `${XDG_CONFIG_HOME:-~/.config}/dynamic-notch/pins.json` |
+| Hidden apps | `${XDG_CONFIG_HOME:-~/.config}/dynamic-notch/hidden-apps.json` |
+| Managed AppImages | `${XDG_DATA_HOME:-~/.local/share}/appimages/` + `${XDG_DATA_HOME:-~/.local/share}/applications/` |
 | Launcher usage | `${XDG_STATE_HOME:-~/.local/state}/dynamic-notch/launcher-usage.json` |
 | Notes (placeholder) | `${XDG_STATE_HOME:-~/.local/state}/dynamic-notch/notes/` |
 | Calculator history | `${XDG_STATE_HOME:-~/.local/state}/dynamic-notch/` |
