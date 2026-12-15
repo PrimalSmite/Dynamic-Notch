@@ -23,6 +23,7 @@ Row {
         active: root.kind !== ""
         sourceComponent: {
             switch (root.kind) {
+            case "call": return callComp;
             case "media": return mediaComp;
             case "mic": return micComp;
             case "thermal": return thermalComp;
@@ -33,6 +34,84 @@ Row {
             case "timer": return timerComp;
             case "submap": return submapComp;
             default: return null;
+            }
+        }
+    }
+
+    // ── 0. Call (Incoming / Active) ──
+    Component {
+        id: callComp
+        Row {
+            id: callRow
+            spacing: Theme.px(5)
+
+            readonly property bool ringing: Calls.ringing
+            readonly property bool muted: Calls.inCall && Calls.muted
+            readonly property color tintColor: muted ? Theme.red : Theme.green
+
+            // Left / Compact: crisp phone icon (pulses while ringing)
+            Icon {
+                id: callWingIcon
+                visible: root.part === "left" || root.part === "compact"
+                anchors.verticalCenter: parent.verticalCenter
+                name: callRow.ringing ? "ring_volume" : (callRow.muted ? "mic_off" : "call")
+                size: Theme.px(14)
+                color: callRow.tintColor
+
+                SequentialAnimation on opacity {
+                    running: root.visible && callRow.ringing
+                    loops: Animation.Infinite
+                    NumberAnimation { from: 1.0; to: 0.35; duration: 650; easing.type: Easing.InOutSine }
+                    NumberAnimation { from: 0.35; to: 1.0; duration: 650; easing.type: Easing.InOutSine }
+                }
+            }
+
+            // Left (split mode) or Compact: live call duration next to phone icon (matching iOS Dynamic Island)
+            RollingClock {
+                visible: (root.part === "left" || root.part === "compact") && !callRow.ringing
+                anchors.verticalCenter: parent.verticalCenter
+                timeString: Calls.elapsedText
+                fontSize: Theme.px(12)
+                fontWeight: Font.Bold
+                textColor: callRow.tintColor
+            }
+
+            // Compact ringing: caller name next to phone icon
+            Text {
+                visible: root.part === "compact" && callRow.ringing
+                anchors.verticalCenter: parent.verticalCenter
+                width: Math.min(implicitWidth, Theme.px(56))
+                elide: Text.ElideRight
+                textFormat: Text.PlainText
+                text: Calls.caller || "Call"
+                color: Theme.green
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.px(11)
+                font.weight: Font.Bold
+            }
+
+            // Right (split mode): caller name while ringing, compact voice waveform while active
+            Text {
+                visible: root.part === "right" && callRow.ringing
+                anchors.verticalCenter: parent.verticalCenter
+                width: Math.min(implicitWidth, Theme.px(82))
+                elide: Text.ElideRight
+                textFormat: Text.PlainText
+                text: Calls.caller || "Call"
+                color: Theme.green
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.px(11)
+                font.weight: Font.Bold
+            }
+
+            AudioWave {
+                visible: root.part === "right" && !callRow.ringing
+                anchors.verticalCenter: parent.verticalCenter
+                active: root.visible && Calls.inCall && !Calls.deafened
+                color: callRow.muted ? Theme.red : Theme.text
+                Behavior on color { ColorAnimation { duration: 220 } }
+                maxH: Theme.px(12)
+                minH: Theme.px(2.5)
             }
         }
     }

@@ -122,6 +122,9 @@ Singleton {
         if (!IslandPrefs.liveWingsEnabled) return [];
         const list = [];
 
+        if (Calls.active) {
+            list.push("call");
+        }
         if (IslandPrefs.liveRecorder && Recorder.recording) {
             list.push("recorder");
         }
@@ -156,9 +159,10 @@ Singleton {
     readonly property var secondaryItems: activeItems.length > 1 ? activeItems.slice(1) : []
     readonly property bool isSplitMode: activeItems.length === 1
 
-    // Left-click always opens the corresponding menu/panel (or resets submap)
+    // Left-click always opens the corresponding menu/panel (or resets submap / expands Call ILA)
     function openMenu(kind, host) {
         if (!kind) return;
+        if (kind === "call") { Calls.expandIla(); return; }
         if (kind === "submap") { Keyboard.resetSubmap(); return; }
         if (!host) return;
         if (kind === "recorder") host.openPanel("recorder");
@@ -176,6 +180,16 @@ Singleton {
         const isMiddle = (button === Qt.MiddleButton);
         if (!isRight && !isMiddle) return false;
 
+        if (kind === "call") {
+            if (isRight) {
+                if (Calls.inCall) Calls.toggleMute();
+                else Calls.expandIla();
+            } else if (isMiddle) {
+                if (Calls.inCall) Calls.hangup();
+                else Calls.decline();
+            }
+            return true;
+        }
         if (kind === "submap" && isRight) {
             Keyboard.resetSubmap();
             return true;

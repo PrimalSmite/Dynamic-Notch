@@ -95,5 +95,23 @@ Singleton {
         function setCpuProfile(profile: string) { CpuProfile.setProfile(profile); }
         function lock() { Lock.lock(); }
         function isLocked(): bool { return Lock.locked; }
+        function callIncoming(id: string, caller: string, app: string, avatar: string, subtitle: string) {
+            Calls.incoming(id, caller, app, avatar, subtitle);
+        }
+        function callActive(id: string, caller: string, app: string, avatar: string, subtitle: string) {
+            Calls.setActive(id, caller, app, avatar, subtitle);
+        }
+        function callUpdate(id: string, muted: bool, deafened: bool) {
+            Calls.updateState(id, muted, deafened);
+        }
+        function callEnd(id: string) {
+            Calls.end(id);
+        }
+        function callExpand() {
+            Calls.expandIla();
+        }
+        function callMinimize() {
+            Calls.minimizeIla();
+        }
     }
 }

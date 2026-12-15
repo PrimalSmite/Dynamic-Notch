@@ -333,6 +333,7 @@ PanelWindow {
     }
 
     function _osdPriority(kind) {
+        if (kind === "call") return 6;
         if (kind === "rec_countdown" || kind === "rec_start") return 5;
         if (kind === "timer_done" || kind === "rec_saved" || kind === "submap") return 4;
         if (kind === "screenshot" || kind === "notif" || kind === "device") return 3;
@@ -341,9 +342,9 @@ PanelWindow {
     }
 
     function showOsd(kind) {
-        if ((mode !== "compact" && mode !== "osd") || !armed) return;
+        if ((mode !== "compact" && mode !== "osd") || (!armed && kind !== "call")) return;
         if (!win.isFocusedMonitor) return;
-        if (isGameActive && kind !== "notif" && kind !== "volume" && kind !== "track" && !isInstantKind(kind) && !IslandPrefs.showOsdInGames) return;
+        if (isGameActive && kind !== "call" && kind !== "notif" && kind !== "volume" && kind !== "track" && !isInstantKind(kind) && !IslandPrefs.showOsdInGames) return;
         if (kind === "volume" && !IslandPrefs.showVolumeOsd) return;
         if (kind === "layout" && !IslandPrefs.showLayoutOsd) return;
         if (kind === "clipboard" && !IslandPrefs.liveClipboardPulse) return;
@@ -356,7 +357,7 @@ PanelWindow {
             return;
         }
         if (wasOsd && lastOsd !== kind) {
-            const order = ["volume", "layout", "clipboard", "caps", "dnd", "mic", "sink", "mode", "cpu_profile", "device", "submap", "track", "screenshot", "notif", "rec_saved", "timer_done", "rec_countdown", "rec_start"];
+            const order = ["volume", "layout", "clipboard", "caps", "dnd", "mic", "sink", "mode", "cpu_profile", "device", "submap", "track", "screenshot", "notif", "rec_saved", "timer_done", "rec_countdown", "rec_start", "call"];
             const oldIdx = order.indexOf(lastOsd);
             const newIdx = order.indexOf(kind);
             osdSwitchDir = (newIdx >= oldIdx) ? 1 : -1;
@@ -366,7 +367,7 @@ PanelWindow {
         }
         lastOsd = kind;
         osd = kind;
-        if (kind === "rec_countdown") {
+        if (kind === "rec_countdown" || kind === "call") {
             osdTimer.stop();
             return;
         }
@@ -560,6 +561,32 @@ PanelWindow {
             if (win.panel === "auth") win.collapse();
         }
     }
+    Connections {
+        target: Calls
+        function onIncomingStarted() {
+            if (!win.isFocusedMonitor) return;
+            if (win.mode === "compact" || win.mode === "osd") {
+                win.showOsd("call");
+                notch.triggerImpulse(0, Theme.px(12), Theme.px(4));
+            }
+        }
+        function onExpandRequested() {
+            if (!win.isFocusedMonitor) return;
+            if (win.mode === "dashboard" || win.mode === "panel") win.collapse();
+            win.showOsd("call");
+            notch.triggerImpulse(0, Theme.px(10), Theme.px(3));
+        }
+        function onIlaDismissedChanged() {
+            if (Calls.ilaDismissed && win.osd === "call") {
+                win.osd = "";
+            }
+        }
+        function onCallEnded() {
+            if (win.osd === "call") {
+                win.osd = "";
+            }
+        }
+    }
     // ── Lightweight album-art accent color sampler (runs once per cover change) ──
     // Context2D.drawImage() does NOT sample the Image item's texture: Qt resolves the
     // item to its `source` URL and makes the Canvas load its own pixmap asynchronously.
@@ -678,6 +705,8 @@ PanelWindow {
     readonly property real instantOsdW: Theme.px(196)
     readonly property real trackOsdW: Theme.px(330)
     readonly property real trackOsdH: Theme.px(68)
+    readonly property real callOsdW: Theme.px(360)
+    readonly property real callOsdH: Theme.px(66)
     readonly property bool isInstantOsd: isInstantKind(win.lastOsd)
     readonly property real topRowTargetW: wsItem.dashW + divItem.dashW + clkItem.dashW + liveItem.dashW + weatherItem.dashW + mediaItem.dashW + layoutItem.dashW + trayItem.dashW
     readonly property real dashW: Math.max(Theme.px(520),
@@ -744,7 +773,8 @@ PanelWindow {
 
         property real bw: (win.mode === "panel" ? win.activePanelW
                         : win.mode === "dashboard" ? win.dashW
-                        : win.mode === "osd" ? (win.lastOsd === "notif" ? Theme.notifW
+                        : win.mode === "osd" ? (win.lastOsd === "call" ? win.callOsdW
+                                              : win.lastOsd === "notif" ? Theme.notifW
                                               : win.lastOsd === "track" ? win.trackOsdW
                                               : win.lastOsd === "timer_done" ? Theme.px(254)
                                               : win.lastOsd === "screenshot" ? Theme.px(268)
@@ -759,7 +789,8 @@ PanelWindow {
                         : win.compactW + (compactHovered ? Theme.hoverGrowW : 0)) + ((win.mode === "compact" || win.mode === "osd") ? _volStretchW : 0)
         property real bh: (win.mode === "panel" ? win.activePanelH
                         : win.mode === "dashboard" ? Theme.stripH
-                        : win.mode === "osd" ? (win.lastOsd === "notif" ? Theme.notifH
+                        : win.mode === "osd" ? (win.lastOsd === "call" ? win.callOsdH
+                                              : win.lastOsd === "notif" ? Theme.notifH
                                               : win.lastOsd === "track" ? win.trackOsdH
                                               : win.lastOsd === "rec_saved" ? Theme.px(72)
                                               : win.isInstantOsd ? Theme.compactH
@@ -767,6 +798,7 @@ PanelWindow {
                         : Theme.compactH + (compactHovered ? Theme.hoverGrowH : 0)) + ((win.mode === "compact" || win.mode === "osd") ? _volStretchH : 0)
         transform: Translate { x: (win.mode === "compact" || win.mode === "osd") ? notch._volNudgeX : 0 }
         property real rad: (win.mode === "dashboard" || win.mode === "panel") ? Theme.expandedRadius
+                         : (win.mode === "osd" && win.lastOsd === "call") ? Theme.px(26)
                          : (win.mode === "osd" && (win.lastOsd === "track" || win.lastOsd === "rec_saved")) ? Theme.px(24)
                          : Theme.compactRadius + (compactHovered ? Theme.px(2) : 0)
         property real cw: win.compactW + (compactHovered ? Theme.hoverGrowW : 0)
@@ -788,6 +820,8 @@ PanelWindow {
         readonly property bool _glowAllowed: IslandPrefs.liveAmbientGlow && (win.mode === "compact" || win.mode === "osd") && !win.notchHidden
         readonly property color ambientGlowColor: {
             if (!_glowAllowed) return "transparent";
+            if (win.mode === "osd" && win.lastOsd === "call") return Theme.green;
+            if (Calls.active) return Theme.green;
             if (win.mode === "osd" && win.lastOsd === "timer_done") return Theme.orange;
             if (win.mode === "osd" && win.lastOsd === "screenshot") return Theme.mint;
             if (win.mode === "osd" && win.lastOsd === "device") return win.lastDeviceConnected ? Theme.mint : Theme.red;
@@ -800,7 +834,8 @@ PanelWindow {
             return "transparent";
         }
         readonly property bool _glowBreathing: _glowAllowed && (
-            (win.mode === "osd" && win.lastOsd === "timer_done")
+            Calls.ringing
+            || (win.mode === "osd" && win.lastOsd === "timer_done")
             || Recorder.recording
             || Recorder.counting
             || (Timers.running && Timers.mode === "timer" && Timers.remainSec <= 10)
@@ -832,10 +867,10 @@ PanelWindow {
             onHoveredChanged: {
                 if (hovered) {
                     collapseTimer.stop();
-                    if (win.mode === "osd" && win.osd !== "rec_countdown") osdTimer.stop();
+                    if (win.mode === "osd" && win.osd !== "rec_countdown" && win.osd !== "call") osdTimer.stop();
                 } else {
                     if (win.mode === "dashboard" && IslandPrefs.autoCollapse && !win.trayMenuOpen) collapseTimer.restart();
-                    else if (win.mode === "osd" && win.osd !== "rec_countdown") osdTimer.restart();
+                    else if (win.mode === "osd" && win.osd !== "rec_countdown" && win.osd !== "call") osdTimer.restart();
                 }
             }
         }
@@ -966,6 +1001,9 @@ PanelWindow {
                             win.openPanel("launcher");
                         } else if (win.mode === "dashboard") {
                             win.collapse();
+                        } else if (win.mode === "osd" && win.lastOsd === "call") {
+                            Calls.minimizeIla();
+                            win.osd = "";
                         } else if (win.mode === "osd" && win.lastOsd === "cpu_profile") {
                             win.openPanel("sysmon");
                         } else if (win.mode === "osd") {
@@ -973,7 +1011,9 @@ PanelWindow {
                         }
                         return;
                     }
-                    if (win.mode === "osd" && win.lastOsd === "notif") {
+                    if (win.mode === "osd" && win.lastOsd === "call") {
+                        Calls.focusApp();
+                    } else if (win.mode === "osd" && win.lastOsd === "notif") {
                         if (win.notif && win.notif.actions && win.notif.actions.some(a => a.id === "default")) {
                             Notifs.invoke(win.notif, "default");
                             win.osd = "";
@@ -1773,7 +1813,8 @@ PanelWindow {
                 hiddenScale: 0.86
                 hiddenY: -Theme.px(8)
                 transformOrigin: Item.Top
-                width: win.lastOsd === "notif" ? Theme.notifW
+                width: win.lastOsd === "call" ? win.callOsdW
+                     : win.lastOsd === "notif" ? Theme.notifW
                      : win.lastOsd === "track" ? win.trackOsdW
                      : win.lastOsd === "timer_done" ? Theme.px(254)
                      : win.lastOsd === "screenshot" ? Theme.px(268)
@@ -1785,7 +1826,8 @@ PanelWindow {
                      : win.lastOsd === "sink" ? Theme.px(244)
                      : win.isInstantOsd ? win.instantOsdW
                      : Theme.osdW
-                height: win.lastOsd === "notif" ? Theme.notifH
+                height: win.lastOsd === "call" ? win.callOsdH
+                      : win.lastOsd === "notif" ? Theme.notifH
                       : win.lastOsd === "track" ? win.trackOsdH
                       : win.lastOsd === "rec_saved" ? Theme.px(72)
                       : win.isInstantOsd ? Theme.compactH
@@ -3333,6 +3375,215 @@ PanelWindow {
                                         Notifs.invoke(win.notif, parent.modelData.id);
                                         win.osd = "";
                                     }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // call — persistent Interactive Live Activity for incoming & active calls
+                // Stays open with no auto-hide timer until dismissed via RMB (transitions to regular LA wing)
+                OsdSlot {
+                    id: callSlot
+                    kind: "call"
+
+                    // Right-click anywhere on Call ILA hides it and transitions into the regular Live Activity wing
+                    MouseArea {
+                        anchors.fill: parent
+                        acceptedButtons: Qt.RightButton
+                        onClicked: mouse => {
+                            if (mouse.button === Qt.RightButton) {
+                                mouse.accepted = true;
+                                Calls.minimizeIla();
+                                win.osd = "";
+                            }
+                        }
+                    }
+
+                    // Circular Avatar with subtle breathing ring while incoming
+                    Item {
+                        id: callAvatarWrap
+                        anchors.left: parent.left
+                        anchors.leftMargin: Theme.px(14)
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: Theme.px(38)
+                        height: width
+
+                        Rectangle {
+                            anchors.centerIn: parent
+                            width: parent.width + Theme.px(6)
+                            height: width
+                            radius: width / 2
+                            color: "transparent"
+                            border.width: Theme.px(1.5)
+                            border.color: Theme.green
+                            visible: Calls.ringing
+                            opacity: 0.55
+
+                            SequentialAnimation on opacity {
+                                running: callSlot.visible && callSlot.active && Calls.ringing
+                                loops: Animation.Infinite
+                                NumberAnimation { from: 0.72; to: 0.14; duration: 750; easing.type: Easing.InOutSine }
+                                NumberAnimation { from: 0.14; to: 0.72; duration: 750; easing.type: Easing.InOutSine }
+                            }
+                        }
+
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: width / 2
+                            color: Qt.rgba(0.19, 0.82, 0.35, 0.16)
+                            border.width: Theme.px(1)
+                            border.color: Qt.rgba(0.19, 0.82, 0.35, 0.36)
+
+                            Text {
+                                anchors.centerIn: parent
+                                visible: callAvatarImg.status !== Image.Ready
+                                text: {
+                                    const n = (Calls.caller || Calls.app || "C").trim();
+                                    return n.length > 0 ? n.charAt(0).toUpperCase() : "C";
+                                }
+                                color: Theme.green
+                                font.family: Theme.fontFamily
+                                font.pixelSize: Theme.px(15)
+                                font.weight: Font.Bold
+                            }
+
+                            ClippingRectangle {
+                                anchors.fill: parent
+                                radius: width / 2
+                                visible: callAvatarImg.status === Image.Ready
+                                color: "transparent"
+
+                                Image {
+                                    id: callAvatarImg
+                                    anchors.fill: parent
+                                    fillMode: Image.PreserveAspectCrop
+                                    asynchronous: true
+                                    cache: true
+                                    sourceSize: Qt.size(width * 2, height * 2)
+                                    source: Calls.avatar
+                                }
+                            }
+                        }
+                    }
+
+                    // Caller Info (LMB focuses app, RMB minimizes ILA to regular LA)
+                    Column {
+                        anchors.left: callAvatarWrap.right
+                        anchors.leftMargin: Theme.px(12)
+                        anchors.right: callActionsRow.left
+                        anchors.rightMargin: Theme.px(10)
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: Theme.px(1)
+
+                        Text {
+                            width: parent.width
+                            elide: Text.ElideRight
+                            textFormat: Text.PlainText
+                            text: Calls.ringing
+                                  ? (Calls.subtitle !== "" ? Calls.subtitle : (Calls.app + " · Incoming call"))
+                                  : (Calls.app + " · " + Calls.elapsedText + (Calls.muted ? " · Muted" : ""))
+                            color: Calls.inCall ? (Calls.muted ? Theme.red : Theme.green) : Theme.text2
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Theme.px(11)
+                            font.weight: Font.Medium
+                            font.features: { "tnum": 1 }
+                        }
+
+                        Text {
+                            width: parent.width
+                            elide: Text.ElideRight
+                            textFormat: Text.PlainText
+                            text: Calls.caller || "Unknown"
+                            color: Theme.text
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Theme.px(14)
+                            font.weight: Font.Bold
+                        }
+                    }
+
+                    // Action Buttons (Ringing: Decline + Accept; Active: Mute + Hangup)
+                    Row {
+                        id: callActionsRow
+                        anchors.right: parent.right
+                        anchors.rightMargin: Theme.px(14)
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: Theme.px(8)
+
+                        // Button 1: Decline (ringing) OR Mute (active)
+                        Rectangle {
+                            width: Theme.px(36)
+                            height: width
+                            radius: width / 2
+                            color: Calls.ringing
+                                   ? (callBtn1Ma.containsMouse ? "#FF5C52" : Theme.red)
+                                   : (Calls.muted
+                                      ? (callBtn1Ma.containsMouse ? Qt.rgba(1.0, 0.27, 0.23, 0.36) : Qt.rgba(1.0, 0.27, 0.23, 0.24))
+                                      : (callBtn1Ma.containsMouse ? Qt.rgba(1, 1, 1, 0.20) : Qt.rgba(1, 1, 1, 0.12)))
+                            scale: callBtn1Ma.pressed ? 0.88 : (callBtn1Ma.containsMouse ? 1.05 : 1.0)
+                            Behavior on scale { Spring { epsilon: 0.01 } }
+                            Behavior on color { ColorAnimation { duration: 140 } }
+
+                            Icon {
+                                anchors.centerIn: parent
+                                name: Calls.ringing ? "call_end" : (Calls.muted ? "mic_off" : "mic")
+                                size: Theme.px(18)
+                                color: Calls.ringing ? "#FFFFFF" : (Calls.muted ? Theme.red : Theme.text)
+                            }
+
+                            MouseArea {
+                                id: callBtn1Ma
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: mouse => {
+                                    mouse.accepted = true;
+                                    if (mouse.button === Qt.RightButton) {
+                                        Calls.minimizeIla();
+                                        win.osd = "";
+                                        return;
+                                    }
+                                    if (Calls.ringing) Calls.decline();
+                                    else Calls.toggleMute();
+                                }
+                            }
+                        }
+
+                        // Button 2: Accept (ringing) OR Hangup (active)
+                        Rectangle {
+                            width: Theme.px(36)
+                            height: width
+                            radius: width / 2
+                            color: Calls.ringing
+                                   ? (callBtn2Ma.containsMouse ? "#3CE065" : Theme.green)
+                                   : (callBtn2Ma.containsMouse ? "#FF5C52" : Theme.red)
+                            scale: callBtn2Ma.pressed ? 0.88 : (callBtn2Ma.containsMouse ? 1.05 : 1.0)
+                            Behavior on scale { Spring { epsilon: 0.01 } }
+                            Behavior on color { ColorAnimation { duration: 140 } }
+
+                            Icon {
+                                anchors.centerIn: parent
+                                name: Calls.ringing ? "call" : "call_end"
+                                size: Theme.px(18)
+                                color: "#FFFFFF"
+                            }
+
+                            MouseArea {
+                                id: callBtn2Ma
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: mouse => {
+                                    mouse.accepted = true;
+                                    if (mouse.button === Qt.RightButton) {
+                                        Calls.minimizeIla();
+                                        win.osd = "";
+                                        return;
+                                    }
+                                    if (Calls.ringing) Calls.accept();
+                                    else Calls.hangup();
                                 }
                             }
                         }
