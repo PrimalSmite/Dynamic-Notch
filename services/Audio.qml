@@ -61,6 +61,40 @@ Singleton {
         return false;
     }
 
+    // Active voice-call playback stream PipeWire object.serial (e.g. Discord/Vesktop WEBRTC VoiceEngine playStream).
+    // Empty string when not in a call or when no matching playback stream is found.
+    readonly property string callPlaybackSerial: {
+        if (!Calls.inCall || !Pipewire.nodes) return "";
+        const nodes = Pipewire.nodes.values;
+        const appHint = String(Calls.app || "").toLowerCase();
+        let fallbackSerial = "";
+        for (let i = 0; i < nodes.length; i++) {
+            const n = nodes[i];
+            if (!n || !n.ready || !n.isStream || !n.isSink) continue;
+            const props = n.properties || ({});
+            const mclass = String(props["media.class"] || "");
+            if (mclass !== "" && mclass.indexOf("Stream/Output/Audio") === -1) continue;
+            const app = String(props["application.name"] || "").toLowerCase();
+            const nodeName = String(props["node.name"] || n.name || "").toLowerCase();
+            const mediaName = String(props["media.name"] || "").toLowerCase();
+            const bin = String(props["application.process.binary"] || "").toLowerCase();
+            const serial = String(props["object.serial"] || n.id || "").trim();
+            if (!/^[A-Za-z0-9._:@-]+$/.test(serial)) continue;
+
+            if ((app.indexOf("webrtc") !== -1 || nodeName.indexOf("webrtc") !== -1)
+                && (mediaName.indexOf("play") !== -1 || mediaName === "")) {
+                return serial;
+            }
+            if (appHint !== "" && (app.indexOf(appHint) !== -1 || nodeName.indexOf(appHint) !== -1 || bin.indexOf(appHint) !== -1)) {
+                if (fallbackSerial === "") fallbackSerial = serial;
+            } else if (app.indexOf("discord") !== -1 || app.indexOf("vesktop") !== -1 || app.indexOf("armcord") !== -1
+                       || bin.indexOf("discord") !== -1 || bin.indexOf("vesktop") !== -1) {
+                if (fallbackSerial === "") fallbackSerial = serial;
+            }
+        }
+        return fallbackSerial;
+    }
+
     readonly property string icon: muted || volume <= 0.001 ? "volume_off"
                                  : volume < 0.34 ? "volume_mute"
                                  : volume < 0.67 ? "volume_down" : "volume_up"

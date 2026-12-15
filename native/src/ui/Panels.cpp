@@ -1,0 +1,1336 @@
+#include "Panels.hpp"
+#include "../services/ServiceHub.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <linux/input-event-codes.h>
+#include <xkbcommon/xkbcommon-keysyms.h>
+
+namespace dn {
+
+static std::string popUtf8Char(const std::string& s) {
+    if (s.empty()) return s;
+    size_t i = s.size() - 1;
+    while (i > 0 && (static_cast<unsigned char>(s[i]) & 0xC0) == 0x80) --i;
+    return s.substr(0, i);
+}
+
+PanelManager::PanelManager() = default;
+
+void PanelManager::onPanelOpened(const std::string& panelName) {
+    draggingMaster_ = false;
+    draggingMic_ = false;
+    draggingStreamIdx_ = -1;
+
+    if (panelName == "launcher") {
+        launcherQuery_.clear();
+        launcherSelected_ = 0;
+        launcherScroll_ = 0;
+        launcherHovered_ = -1;
+        caret_.resetBlink();
+    } else if (panelName == "notifications") {
+        notifScroll_ = 0;
+        notifHovered_ = -1;
+        notifDndHovered_ = false;
+        notifClearHovered_ = false;
+        ServiceHub::instance().notifs.markRead();
+    } else if (panelName == "media") {
+        mediaBusSyncAccumMs_ = 0.0;
+        mediaSinkMenuOpen_ = false;
+        mediaHoveredBtn_ = -1;
+        ServiceHub::instance().media.refreshPositionFromBus();
+    } else if (panelName == "weather") {
+        weatherCityHovered_ = false;
+    }
+}
+
+bool PanelManager::wantsTextInput(const std::string& panelName) const {
+    return panelName == "launcher";
+}
+
+void PanelManager::getPanelDimensions(const std::string& panelName, float& outImplicitW, float& outImplicitH) const {
+    const auto& T = Theme::instance();
+    const auto& hub = ServiceHub::instance();
+
+    // Exact implicit widths & heights from panels/<Key>Panel.qml
+    if (panelName == "launcher") {
+        outImplicitW = T.pxf(410);
+        auto calc = Calculator::evaluate(launcherQuery_);
+        auto matches = hub.apps.search(launcherQuery_, 40);
+        int maxRows = calc.valid ? 4 : 6;
+        int rows = std::min<int>(maxRows, static_cast<int>(matches.size()));
+        float listH = std::max(T.pxf(52), rows * T.pxf(52));
+        float calcH = calc.valid ? T.pxf(82) : 0.0f;
+        outImplicitH = std::min(T.pxf(440), T.pxf(52) + calcH + listH);
+        return;
+    }
+
+    if (panelName == "notifications") {
+        outImplicitW = T.pxf(430);
+        int count = static_cast<int>(hub.notifs.notifs().size());
+        float bodyH = (count == 0) ? T.pxf(120) : std::min(T.pxf(320), count * T.pxf(76) - T.pxf(8));
+        outImplicitH = T.pxf(36) + T.pxf(10) + bodyH;
+        return;
+    }
+
+    if (panelName == "mixer") {
+        outImplicitW = T.pxf(390);
+        // VolumeCard: header(34) + gap(10) + bar(12) + optional sink pills(10+24) + padding(24)
+        bool multiSink = hub.audio.sinks().size() > 1;
+        float volCardH = T.pxf(24 + 34 + 10 + 12) + (multiSink ? T.pxf(34) : 0.0f);
+        // Mic card: 42 + gap(8)
+        float micH = T.pxf(8 + 42);
+        // Streams card (only if streams > 0)
+        int sc = static_cast<int>(hub.audio.streams().size());
+        float streamsH = 0.0f;
+        if (sc > 0) {
+            float rowsH = std::min(T.pxf(105), sc * T.pxf(34) - T.pxf(6));
+            streamsH = T.pxf(8 + 20 + 16 + 8) + rowsH;
+        }
+        outImplicitH = std::min(T.pxf(440), volCardH + micH + streamsH);
+        return;
+    }
+
+    if (panelName == "media") {
+        outImplicitW = T.pxf(350);
+        bool hasPlayer = hub.media.hasPlayer();
+        float cardH = hasPlayer ? T.pxf(134) : T.pxf(110);
+        if (hasPlayer && mediaSinkMenuOpen_) {
+            int sinks = std::min<int>(4, static_cast<int>(hub.audio.sinks().size()));
+            cardH += T.pxf(28) + sinks * T.pxf(34);
+        }
+        float chipsH = (hub.media.playerNames().size() > 1) ? T.pxf(36) : 0.0f;
+        outImplicitH = cardH + chipsH;
+        return;
+    }
+
+    if (panelName == "weather") {
+        // Exact WeatherPanel.qml: 540px wide, top row 112px + gap 10px + 7-day card 88px = 210px!
+        outImplicitW = T.pxf(540);
+        outImplicitH = T.pxf(112 + 10 + 88);
+        return;
+    }
+
+    outImplicitW = T.pxf(340);
+    outImplicitH = T.pxf(120);
+}
+
+bool PanelManager::update(const std::string& panelName, double dtMs) {
+    bool anim = false;
+    auto& hub = ServiceHub::instance();
+
+    if (panelName == "launcher") {
+        anim |= caret_.update(dtMs, true);
+        if (calcCopiedTimerMs_ > 0.0) {
+            calcCopiedTimerMs_ -= dtMs;
+            if (calcCopiedTimerMs_ <= 0.0) {
+                calcCopiedTimerMs_ = 0.0;
+                calcJustCopied_.clear();
+            }
+            anim = true;
+        }
+    } else if (panelName == "notifications") {
+        notifDndScale_.setTarget(notifDndHovered_ ? 1.03 : 1.0);
+        notifClearScale_.setTarget(notifClearHovered_ ? 1.03 : 1.0);
+        anim |= notifDndScale_.update(dtMs);
+        anim |= notifClearScale_.update(dtMs);
+    } else if (panelName == "mixer") {
+        mixerMasterBar_.setValue(hub.audio.muted() ? 0.0 : hub.audio.volume(), draggingMaster_);
+        mixerMicBar_.setValue(hub.audio.micMuted() ? 0.0 : hub.audio.micVolume(), draggingMic_);
+        mixerMuteScale_.setTarget(mixerMuteHovered_ ? 1.04 : 1.0);
+        mixerMicMuteScale_.setTarget(mixerMicMuteHovered_ ? 1.05 : 1.0);
+        anim |= mixerMasterBar_.update(dtMs);
+        anim |= mixerMicBar_.update(dtMs);
+        anim |= mixerMuteScale_.update(dtMs);
+        anim |= mixerMicMuteScale_.update(dtMs);
+    } else if (panelName == "media") {
+        if (hub.media.hasPlayer() && hub.media.playing()) {
+            hub.media.tickPosition(dtMs / 1000.0);
+            mediaWavePhaseMs_ = std::fmod(mediaWavePhaseMs_ + dtMs, 2400.0);
+            mediaBusSyncAccumMs_ += dtMs;
+            if (mediaBusSyncAccumMs_ >= 2000.0) {
+                mediaBusSyncAccumMs_ = 0.0;
+                hub.media.refreshPositionFromBus();
+            }
+            anim = true;
+        }
+        double len = hub.media.trackLenSec();
+        double prog = (len > 0.5) ? std::clamp(hub.media.trackPosSec() / len, 0.0, 1.0) : 0.0;
+        mediaProgBar_.setValue(prog, false);
+        anim |= mediaProgBar_.update(dtMs);
+
+        mediaStarScale_.setTarget(mediaHoveredBtn_ == 0 ? 1.08 : 1.0);
+        mediaPrevScale_.setTarget(mediaHoveredBtn_ == 1 ? 1.08 : 1.0);
+        mediaPlayScale_.setTarget(mediaHoveredBtn_ == 2 ? 1.08 : 1.0);
+        mediaNextScale_.setTarget(mediaHoveredBtn_ == 3 ? 1.08 : 1.0);
+        mediaSinkScale_.setTarget(mediaHoveredBtn_ == 4 ? 1.08 : 1.0);
+        anim |= mediaStarScale_.update(dtMs);
+        anim |= mediaPrevScale_.update(dtMs);
+        anim |= mediaPlayScale_.update(dtMs);
+        anim |= mediaNextScale_.update(dtMs);
+        anim |= mediaSinkScale_.update(dtMs);
+    } else if (panelName == "weather") {
+        weatherCityScale_.setTarget(weatherCityHovered_ ? 1.03 : 1.0);
+        anim |= weatherCityScale_.update(dtMs);
+    }
+
+    return anim;
+}
+
+void PanelManager::draw(GlRenderer& gl, TextRenderer& tr, IconCache& icons,
+                        const std::string& panelName, float x, float y, float w, float h) {
+    gl.pushTransform(x, y);
+    if (panelName == "launcher") {
+        drawLauncher(gl, tr, icons, w, h);
+    } else if (panelName == "notifications") {
+        drawNotifications(gl, tr, icons, w, h);
+    } else if (panelName == "mixer") {
+        drawMixer(gl, tr, icons, w, h);
+    } else if (panelName == "media") {
+        drawMedia(gl, tr, icons, w, h);
+    } else if (panelName == "weather") {
+        drawWeather(gl, tr, w, h);
+    } else {
+        drawPlaceholder(gl, tr, panelName, w, h);
+    }
+    gl.popTransform();
+}
+
+// ───────────────────────── Launcher Panel (LauncherPanel.qml) ─────────────────────────
+
+void PanelManager::drawLauncher(GlRenderer& gl, TextRenderer& tr, IconCache& icons, float w, float h) {
+    const auto& T = Theme::instance();
+    const auto& hub = ServiceHub::instance();
+    auto calc = Calculator::evaluate(launcherQuery_);
+
+    // 1. Search bar (height 36px)
+    float barH = T.pxf(36);
+    tr.drawIcon(gl, calc.valid ? "calculate" : "search",
+                T.pxf(14), barH * 0.5f, T.px(17),
+                calc.valid ? Theme::orange : Theme::text2);
+
+    float rightReserve = launcherQuery_.empty() ? T.pxf(12) : T.pxf(38);
+    TextStyle inpStyle{T.fontFamily, T.px(13), FontWeight::Regular, false, 0,
+                       static_cast<int>(w - T.pxf(33) - rightReserve)};
+    float textX = T.pxf(33);
+    if (launcherQuery_.empty()) {
+        TextStyle phStyle{T.fontFamily, T.px(12), FontWeight::Regular, false, 0,
+                          static_cast<int>(w - T.pxf(44))};
+        tr.drawTextVCentered(gl, "Search apps or calculate...", textX, barH * 0.5f, phStyle, Theme::text3);
+        caret_.draw(gl, textX, barH * 0.5f, T.pxf(16));
+    } else {
+        tr.drawTextVCentered(gl, launcherQuery_, textX, barH * 0.5f, inpStyle, Theme::text);
+        int tw = 0, th = 0;
+        tr.measureText(launcherQuery_, inpStyle, tw, th);
+        caret_.draw(gl, std::min(w - rightReserve, textX + static_cast<float>(tw) + 1.0f),
+                    barH * 0.5f, T.pxf(16));
+
+        // Clear button
+        float cs = T.pxf(24);
+        launcherClearBtn_ = Rect{w - cs - T.pxf(4), (barH - cs) * 0.5f, cs, cs};
+        gl.drawRoundedRect(launcherClearBtn_.x, launcherClearBtn_.y, cs, cs, T.pxf(7),
+                           Color::rgba(1, 1, 1, 0.08f));
+        tr.drawIcon(gl, "close", launcherClearBtn_.x + cs * 0.5f, launcherClearBtn_.y + cs * 0.5f,
+                    T.px(15), Theme::text2);
+    }
+
+    // Thin separator (8px spacing matching Column spacing)
+    float curY = barH + T.pxf(8);
+    gl.drawRoundedRect(0, curY, w, 1.0f, 0.0f, Color::rgba(1, 1, 1, 0.08f));
+    curY += T.pxf(9);
+
+    // 2. Live Calculator Card (74px, radius 13px — exact LauncherPanel.qml lines 433-605)
+    if (calc.valid) {
+        float cardH = T.pxf(74);
+        bool focusedCard = (launcherSelected_ == -1);
+        bool justCopied = (!calcJustCopied_.empty() && calcJustCopied_ == calc.formatted);
+        Color cardBg = justCopied ? Theme::ok.withAlpha(0.22f)
+                     : focusedCard ? Theme::orange.withAlpha(0.14f)
+                     : Color::rgba(1, 1, 1, 0.06f);
+        Color cardBd = justCopied ? Theme::ok.withAlpha(0.65f)
+                     : focusedCard ? Theme::orange.withAlpha(0.45f)
+                     : Color::rgba(1, 1, 1, 0.10f);
+        gl.drawRoundedRect(0, curY, w, cardH, T.pxf(13), cardBg, 1.0f, cardBd);
+
+        float capH = focusedCard ? T.pxf(34) : T.pxf(16);
+        gl.drawRoundedRect(T.pxf(5), curY + (cardH - capH) * 0.5f, T.pxf(3), capH,
+                           T.pxf(1.5f), justCopied ? Theme::ok : Theme::orange);
+
+        TextStyle exprSt{T.fontFamily, T.px(11), FontWeight::Medium, false, 0, static_cast<int>(w - T.pxf(120))};
+        std::string exprLabel = calc.expr + " =";
+        if (!calc.extra.empty()) exprLabel += "  (" + calc.extra + ")";
+        tr.drawTextVCentered(gl, exprLabel, T.pxf(16), curY + T.pxf(20), exprSt, Theme::text2);
+
+        TextStyle valSt{T.fontFamily, T.px(22), FontWeight::Bold, true, 0, static_cast<int>(w - T.pxf(115))};
+        tr.drawTextVCentered(gl, calc.formatted, T.pxf(16), curY + T.pxf(49), valSt, Theme::text);
+
+        // Copy button on right (height 32px, radius 9px)
+        float btnW = T.pxf(72);
+        float btnH = T.pxf(32);
+        float bx = w - btnW - T.pxf(12);
+        float by = curY + (cardH - btnH) * 0.5f;
+        gl.drawRoundedRect(bx, by, btnW, btnH, T.pxf(9),
+                           justCopied ? Theme::green.withAlpha(0.22f) : Color::rgba(1, 1, 1, 0.09f));
+        tr.drawIcon(gl, justCopied ? "check" : "content_copy",
+                    bx + T.pxf(16), by + btnH * 0.5f, T.px(14),
+                    justCopied ? Theme::green : Theme::text);
+        TextStyle btnSt{T.fontFamily, T.px(11), FontWeight::DemiBold};
+        tr.drawTextVCentered(gl, justCopied ? "Copied" : "Copy",
+                             bx + T.pxf(27), by + btnH * 0.5f, btnSt,
+                             justCopied ? Theme::green : Theme::text);
+
+        curY += cardH + T.pxf(8);
+    }
+
+    // 3. Application List (rows 50px, spacing 2px, radius 11px)
+    auto matches = hub.apps.search(launcherQuery_, 40);
+    if (matches.empty()) {
+        TextStyle emptySt{T.fontFamily, T.px(12), FontWeight::Regular};
+        tr.drawTextCentered(gl, "No matching applications", w * 0.5f, curY + T.pxf(24), emptySt, Theme::text3);
+        return;
+    }
+
+    float rowH = T.pxf(50);
+    float rowStep = T.pxf(52);
+    float availH = std::max(rowH, h - curY);
+    int visibleRows = std::max(1, static_cast<int>(std::floor((availH + T.pxf(2)) / rowStep)));
+    int maxScroll = std::max(0, static_cast<int>(matches.size()) - visibleRows);
+    launcherScroll_ = std::clamp(launcherScroll_, 0, maxScroll);
+
+    int iconPx = T.px(22);
+    for (int i = 0; i < visibleRows; ++i) {
+        int idx = launcherScroll_ + i;
+        if (idx >= static_cast<int>(matches.size())) break;
+        const DesktopApp* app = matches[static_cast<size_t>(idx)];
+        float ry = curY + i * rowStep;
+        bool sel = (idx == launcherSelected_);
+        bool hov = (idx == launcherHovered_);
+
+        if (sel || hov) {
+            gl.drawRoundedRect(0, ry, w, rowH, T.pxf(11),
+                               sel ? Color::rgba(1, 1, 1, 0.11f) : Color::rgba(1, 1, 1, 0.06f));
+        }
+        if (sel) {
+            gl.drawRoundedRect(T.pxf(4), ry + (rowH - T.pxf(22)) * 0.5f, T.pxf(3), T.pxf(22),
+                               T.pxf(1.5f), Theme::text);
+        }
+
+        // App icon backdrop (34x34, radius 9)
+        float boxS = T.pxf(34);
+        float boxX = T.pxf(14);
+        float boxY = ry + (rowH - boxS) * 0.5f;
+        gl.drawRoundedRect(boxX, boxY, boxS, boxS, T.pxf(9), Color::rgba(1, 1, 1, 0.06f));
+
+        GLuint tex = icons.getTexture(app->icon, iconPx * 2);
+        if (tex != 0) {
+            float ix = boxX + (boxS - static_cast<float>(iconPx)) * 0.5f;
+            float iy = boxY + (boxS - static_cast<float>(iconPx)) * 0.5f;
+            gl.drawTexture(tex, ix, iy, static_cast<float>(iconPx), static_cast<float>(iconPx),
+                           Color(1, 1, 1, 1), T.pxf(5));
+        } else {
+            tr.drawIcon(gl, "apps", boxX + boxS * 0.5f, boxY + boxS * 0.5f, T.px(18), Theme::text2);
+        }
+
+        float tx = boxX + boxS + T.pxf(12);
+        int textMaxW = static_cast<int>(w - tx - T.pxf(12));
+        TextStyle nameSt{T.fontFamily, T.px(13), FontWeight::DemiBold, false, 0, textMaxW};
+        tr.drawTextVCentered(gl, app->name, tx, ry + T.pxf(17), nameSt, Theme::text);
+
+        const std::string& sub = !app->genericName.empty() ? app->genericName
+                               : (!app->comment.empty() ? app->comment : app->id);
+        TextStyle subSt{T.fontFamily, T.px(11), FontWeight::Regular, false, 0, textMaxW};
+        tr.drawTextVCentered(gl, sub, tx, ry + T.pxf(34), subSt, Theme::text2);
+    }
+}
+
+// ───────────────────────── Notifications Panel (NotificationsPanel.qml) ─────────────────────────
+
+void PanelManager::drawNotifications(GlRenderer& gl, TextRenderer& tr, IconCache& icons, float w, float h) {
+    const auto& T = Theme::instance();
+    const auto& hub = ServiceHub::instance();
+    const auto& list = hub.notifs.notifs();
+
+    // Header (height 36px, exact NotificationsPanel.qml lines 37-123)
+    float headH = T.pxf(36);
+    TextStyle titleSt{T.fontFamily, T.px(16), FontWeight::Bold};
+    tr.drawTextVCentered(gl, "Notifications", 0, headH * 0.5f, titleSt, Theme::text);
+    int titleW = 0, titleH = 0;
+    tr.measureText("Notifications", titleSt, titleW, titleH);
+
+    // "Do Not Disturb: On/Off [D]" rounded-full pill
+    bool dnd = hub.notifs.dnd();
+    std::string dndText = dnd ? "Do Not Disturb: On [D]" : "Do Not Disturb: Off [D]";
+    TextStyle pillSt{T.fontFamily, T.px(11), FontWeight::Medium};
+    int dndTw = 0, dndTh = 0;
+    tr.measureText(dndText, pillSt, dndTw, dndTh);
+    float pillH = T.pxf(28);
+    float dndW = static_cast<float>(dndTw) + T.pxf(38);
+    notifDndBtn_ = Rect{static_cast<float>(titleW) + T.pxf(10), (headH - pillH) * 0.5f, dndW, pillH};
+    {
+        float sc = notifDndScale_.valuef();
+        gl.pushTransform(notifDndBtn_.x, notifDndBtn_.y, sc, sc, dndW * 0.5f, pillH * 0.5f);
+        gl.drawRoundedRect(0, 0, dndW, pillH, pillH * 0.5f,
+                           dnd ? Theme::purple : (notifDndHovered_ ? Theme::cardHover : Theme::card));
+        tr.drawIcon(gl, dnd ? "do_not_disturb_on" : "notifications_active",
+                    T.pxf(16), pillH * 0.5f, T.px(14), Theme::text);
+        tr.drawTextVCentered(gl, dndText, T.pxf(28), pillH * 0.5f, pillSt, Theme::text);
+        gl.popTransform();
+    }
+
+    // "Clear All [C]" rounded-full pill (visible when list non-empty)
+    if (!list.empty()) {
+        int clrTw = 0, clrTh = 0;
+        tr.measureText("Clear All [C]", pillSt, clrTw, clrTh);
+        float clrW = static_cast<float>(clrTw) + T.pxf(22);
+        notifClearBtn_ = Rect{w - clrW, (headH - pillH) * 0.5f, clrW, pillH};
+        float sc = notifClearScale_.valuef();
+        gl.pushTransform(notifClearBtn_.x, notifClearBtn_.y, sc, sc, clrW * 0.5f, pillH * 0.5f);
+        gl.drawRoundedRect(0, 0, clrW, pillH, pillH * 0.5f,
+                           notifClearHovered_ ? Theme::cardHover : Theme::card);
+        tr.drawTextCentered(gl, "Clear All [C]", clrW * 0.5f, pillH * 0.5f, pillSt, Theme::text2);
+        gl.popTransform();
+    } else {
+        notifClearBtn_ = Rect{};
+    }
+
+    float curY = headH + T.pxf(10);
+    notifDismissHits_.clear();
+
+    // Empty state (height 120px, radius 20px, Theme.card)
+    if (list.empty()) {
+        float eh = T.pxf(120);
+        gl.drawRoundedRect(0, curY, w, eh, T.pxf(20), Theme::card);
+        tr.drawIcon(gl, dnd ? "do_not_disturb_on" : "notifications_none",
+                    w * 0.5f, curY + T.pxf(46), T.px(28), Theme::text3);
+        TextStyle st{T.fontFamily, T.px(13), FontWeight::Regular};
+        tr.drawTextCentered(gl, "No notifications", w * 0.5f, curY + T.pxf(80), st, Theme::text2);
+        return;
+    }
+
+    // Notification cards (height 68px, radius 16px, spacing 8px)
+    float cardH = T.pxf(68);
+    float cardStep = T.pxf(76);
+    int visible = std::max(1, static_cast<int>(std::floor((h - curY + T.pxf(8)) / cardStep)));
+    notifScroll_ = std::clamp(notifScroll_, 0, std::max(0, static_cast<int>(list.size()) - visible));
+
+    for (int i = 0; i < visible; ++i) {
+        int idx = notifScroll_ + i;
+        if (idx >= static_cast<int>(list.size())) break;
+        const auto& n = list[static_cast<size_t>(idx)];
+        float ry = curY + i * cardStep;
+        bool hov = (idx == notifHovered_);
+
+        gl.drawRoundedRect(0, ry, w, cardH, T.pxf(16), hov ? Theme::cardHover : Theme::card);
+
+        // 40x40 rounded icon box (radius 10)
+        float iconS = T.pxf(40);
+        float ix = T.pxf(12);
+        float iy = ry + (cardH - iconS) * 0.5f;
+        gl.drawRoundedRect(ix, iy, iconS, iconS, T.pxf(10), Color::rgba(1, 1, 1, 0.08f));
+        GLuint tex = icons.getTexture(n.appIcon, T.px(80));
+        if (tex != 0) {
+            gl.drawTexture(tex, ix, iy, iconS, iconS, Color(1, 1, 1, 1), T.pxf(10));
+        } else {
+            tr.drawIcon(gl, "notifications", ix + iconS * 0.5f, iy + iconS * 0.5f, T.px(20), Theme::text);
+        }
+
+        float tx = ix + iconS + T.pxf(12);
+        float rightEdge = w - T.pxf(40);
+        int sumMaxW = static_cast<int>(rightEdge - tx - T.pxf(44));
+        TextStyle sumSt{T.fontFamily, T.px(13), FontWeight::DemiBold, false, 0, sumMaxW};
+        tr.drawTextVCentered(gl, n.summary.empty() ? n.appName : n.summary,
+                             tx, ry + T.pxf(23), sumSt, Theme::text);
+
+        TextStyle timeSt{T.fontFamily, T.px(10), FontWeight::Regular, true};
+        tr.drawTextRightVCentered(gl, n.time, rightEdge, ry + T.pxf(23), timeSt, Theme::text3);
+
+        TextStyle bodySt{T.fontFamily, T.px(11), FontWeight::Regular, false, 0, static_cast<int>(rightEdge - tx)};
+        tr.drawTextVCentered(gl, n.body.empty() ? n.appName : n.body,
+                             tx, ry + T.pxf(44), bodySt, Theme::text2);
+
+        Rect closeHit{w - T.pxf(34), ry + (cardH - T.pxf(24)) * 0.5f, T.pxf(24), T.pxf(24)};
+        notifDismissHits_.push_back({n.id, closeHit});
+        tr.drawIcon(gl, "close", closeHit.x + closeHit.w * 0.5f, closeHit.y + closeHit.h * 0.5f,
+                    T.px(14), hov ? Theme::text : Theme::text3);
+    }
+}
+
+// ───────────────────────── Mixer Panel (MixerPanel.qml + VolumeCard.qml) ─────────────────────────
+
+void PanelManager::drawMixer(GlRenderer& gl, TextRenderer& tr, IconCache& icons, float w, float /*h*/) {
+    const auto& T = Theme::instance();
+    const auto& aud = ServiceHub::instance().audio;
+    float curY = 0.0f;
+
+    // 1. VolumeCard (radius 18px, padding 12px — exact VolumeCard.qml)
+    const auto& sinks = aud.sinks();
+    bool multiSink = sinks.size() > 1;
+    float volCardH = T.pxf(24 + 34 + 10 + 12) + (multiSink ? T.pxf(34) : 0.0f);
+    gl.drawRoundedRect(0, curY, w, volCardH, T.pxf(18), Theme::card);
+
+    float inX = T.pxf(12);
+    float inW = w - T.pxf(24);
+    float inY = curY + T.pxf(12);
+
+    // Header (34px): 32x32 mute button + "Volume" & sink name + 17px bold percentage
+    mixerMasterMuteHit_ = Rect{inX, inY + T.pxf(1), T.pxf(32), T.pxf(32)};
+    {
+        float sc = mixerMuteScale_.valuef();
+        gl.pushTransform(mixerMasterMuteHit_.x, mixerMasterMuteHit_.y, sc, sc, T.pxf(16), T.pxf(16));
+        gl.drawRoundedRect(0, 0, T.pxf(32), T.pxf(32), T.pxf(10),
+                           aud.muted() ? Theme::alert : Color::rgba(1, 1, 1, 0.10f));
+        tr.drawIcon(gl, aud.audioIcon(), T.pxf(16), T.pxf(16), T.px(17),
+                    aud.muted() ? Theme::text : T.accentColor);
+        gl.popTransform();
+    }
+
+    char pctBuf[16];
+    std::snprintf(pctBuf, sizeof(pctBuf), "%d%%", static_cast<int>(std::lround(aud.volume() * 100.0)));
+    TextStyle pctBigSt{T.fontFamily, T.px(17), FontWeight::Bold, true};
+    int pctW = 0, pctH = 0;
+    tr.measureText(pctBuf, pctBigSt, pctW, pctH);
+    tr.drawTextRightVCentered(gl, pctBuf, inX + inW, inY + T.pxf(17),
+                              pctBigSt, aud.muted() ? Theme::alert : T.accentColor);
+
+    float lblX = inX + T.pxf(42);
+    int lblMaxW = static_cast<int>(inW - T.pxf(52) - static_cast<float>(pctW));
+    TextStyle volTitleSt{T.fontFamily, T.px(13), FontWeight::DemiBold};
+    tr.drawTextVCentered(gl, "Volume", lblX, inY + T.pxf(9), volTitleSt, Theme::text);
+
+    std::string sinkLabel = aud.muted() ? "Muted [M]" : "Default Output";
+    if (!aud.muted() && aud.activeSinkIdx() >= 0 && aud.activeSinkIdx() < static_cast<int>(sinks.size())) {
+        sinkLabel = sinks[static_cast<size_t>(aud.activeSinkIdx())].description;
+    }
+    TextStyle sinkSubSt{T.fontFamily, T.px(11), FontWeight::Regular, false, 0, lblMaxW};
+    tr.drawTextVCentered(gl, sinkLabel, lblX, inY + T.pxf(25),
+                         sinkSubSt, aud.muted() ? Theme::alert : Theme::text2);
+
+    // 12px sleek interactive Bar slider
+    float barY = inY + T.pxf(44);
+    float barH = T.pxf(12);
+    mixerMasterHit_ = Rect{inX, barY - T.pxf(6), inW, barH + T.pxf(12)};
+    mixerMasterBar_.draw(gl, inX, barY, inW, barH,
+                         aud.muted() ? Theme::alert : T.accentColor);
+
+    // Horizontal rounded-full sink pills (white active + black text, exact VolumeCard.qml lines 134-182)
+    sinkPillHits_.clear();
+    if (multiSink) {
+        float py = barY + barH + T.pxf(10);
+        float ph = T.pxf(24);
+        float px = inX;
+        TextStyle chipSt{T.fontFamily, T.px(11), FontWeight::Medium, false, 0, T.px(130)};
+        for (size_t i = 0; i < sinks.size(); ++i) {
+            const auto& s = sinks[i];
+            int tw = 0, th = 0;
+            tr.measureText(s.description, chipSt, tw, th);
+            float cw = std::min(T.pxf(160), static_cast<float>(tw) + T.pxf(34));
+            if (px + cw > inX + inW + 1.0f && i > 0) break;
+            sinkPillHits_.push_back(Rect{px, py, cw, ph});
+            gl.drawRoundedRect(px, py, cw, ph, ph * 0.5f,
+                               s.isDefault ? Theme::text : Color::rgba(1, 1, 1, 0.08f));
+            tr.drawIcon(gl, s.icon, px + T.pxf(14), py + ph * 0.5f, T.px(13),
+                        s.isDefault ? Color::hex(0x000000) : Theme::text2);
+            tr.drawTextVCentered(gl, s.description, px + T.pxf(24), py + ph * 0.5f,
+                                 chipSt, s.isDefault ? Color::hex(0x000000) : Theme::text);
+            px += cw + T.pxf(6);
+        }
+    }
+
+    curY += volCardH + T.pxf(8);
+
+    // 2. Compact single-row Microphone Card (height 42px, radius 14px — exact MixerPanel.qml lines 78-157)
+    float micH = T.pxf(42);
+    gl.drawRoundedRect(0, curY, w, micH, T.pxf(14), Theme::card);
+    float mcy = curY + micH * 0.5f;
+
+    mixerMicMuteHit_ = Rect{T.pxf(8), mcy - T.pxf(13), T.pxf(26), T.pxf(26)};
+    {
+        float sc = mixerMicMuteScale_.valuef();
+        gl.pushTransform(mixerMicMuteHit_.x, mixerMicMuteHit_.y, sc, sc, T.pxf(13), T.pxf(13));
+        gl.drawRoundedRect(0, 0, T.pxf(26), T.pxf(26), T.pxf(8),
+                           aud.micMuted() ? Theme::alert : Color::rgba(1, 1, 1, 0.10f));
+        tr.drawIcon(gl, aud.micMuted() ? "mic_off" : "mic", T.pxf(13), T.pxf(13), T.px(15),
+                    aud.micMuted() ? Theme::text : T.accentColor);
+        gl.popTransform();
+    }
+
+    TextStyle micLblSt{T.fontFamily, T.px(11), FontWeight::DemiBold};
+    tr.drawTextVCentered(gl, "Microphone", T.pxf(43), mcy, micLblSt,
+                         aud.micMuted() ? Theme::alert : Theme::text2);
+
+    float mbx = T.pxf(120);
+    float mbw = w - mbx - T.pxf(48);
+    mixerMicHit_ = Rect{mbx, curY + T.pxf(6), mbw, micH - T.pxf(12)};
+    mixerMicBar_.draw(gl, mbx, mcy - T.pxf(3), mbw, T.pxf(6),
+                      aud.micMuted() ? Theme::alert : T.accentColor);
+
+    std::snprintf(pctBuf, sizeof(pctBuf), "%d%%", static_cast<int>(std::lround(aud.micVolume() * 100.0)));
+    TextStyle micPctSt{T.fontFamily, T.px(11), FontWeight::DemiBold, true};
+    tr.drawTextRightVCentered(gl, pctBuf, w - T.pxf(10), mcy, micPctSt,
+                              aud.micMuted() ? Theme::alert : Theme::text2);
+
+    curY += micH + T.pxf(8);
+
+    // 3. Applications Card (only visible when streams > 0 — exact MixerPanel.qml lines 160-330)
+    streamHits_.clear();
+    const auto& streams = aud.streams();
+    if (streams.empty()) return;
+
+    int showCount = std::min<int>(3, static_cast<int>(streams.size()));
+    float rowsH = showCount * T.pxf(34) - T.pxf(6);
+    float appCardH = T.pxf(20 + 16 + 8) + rowsH;
+    gl.drawRoundedRect(0, curY, w, appCardH, T.pxf(16), Theme::card);
+
+    float sx = T.pxf(10);
+    float sw = w - T.pxf(20);
+    float sy = curY + T.pxf(10);
+
+    tr.drawIcon(gl, "tune", sx + T.pxf(7), sy + T.pxf(8), T.px(13), Theme::text3);
+    TextStyle appHeadSt{T.fontFamily, T.px(11), FontWeight::Bold};
+    tr.drawTextVCentered(gl, "Applications", sx + T.pxf(19), sy + T.pxf(8), appHeadSt, Theme::text2);
+    TextStyle cntSt{T.fontFamily, T.px(10), FontWeight::Medium, true};
+    tr.drawTextRightVCentered(gl, std::to_string(streams.size()), sx + sw, sy + T.pxf(8), cntSt, Theme::text3);
+
+    sy += T.pxf(24);
+    for (int i = 0; i < showCount; ++i) {
+        const auto& st = streams[static_cast<size_t>(i)];
+        float rowH = T.pxf(28);
+        float rcy = sy + rowH * 0.5f;
+
+        Rect muteRect{sx, rcy - T.pxf(11), T.pxf(22), T.pxf(22)};
+        gl.drawRoundedRect(muteRect.x, muteRect.y, muteRect.w, muteRect.h, T.pxf(6),
+                           st.muted ? Theme::alert : Color::rgba(1, 1, 1, 0.08f));
+        GLuint stTex = st.muted ? 0 : icons.getTexture(st.name, T.px(28));
+        if (stTex != 0) {
+            gl.drawTexture(stTex, muteRect.x + T.pxf(4), muteRect.y + T.pxf(4),
+                           T.pxf(14), T.pxf(14), Color(1, 1, 1, 1), T.pxf(3));
+        } else {
+            tr.drawIcon(gl, st.muted ? "volume_off" : "music_note",
+                        muteRect.x + T.pxf(11), muteRect.y + T.pxf(11), T.px(12), Theme::text);
+        }
+
+        TextStyle sNameSt{T.fontFamily, T.px(11), FontWeight::Medium, false, 0, T.px(85)};
+        tr.drawTextVCentered(gl, st.name, sx + T.pxf(30), rcy, sNameSt, st.muted ? Theme::text3 : Theme::text);
+
+        float sbx = sx + T.pxf(122);
+        float sbw = sw - T.pxf(162);
+        Rect barRect{sbx, sy, sbw, rowH};
+        gl.drawRoundedRect(sbx, rcy - T.pxf(2.5f), sbw, T.pxf(5), T.pxf(2.5f), Theme::controlTrack);
+        float fillW = sbw * static_cast<float>(std::clamp(st.muted ? 0.0 : st.volume, 0.0, 1.0));
+        if (fillW > 1.0f) {
+            gl.drawRoundedRect(sbx, rcy - T.pxf(2.5f), fillW, T.pxf(5), T.pxf(2.5f),
+                               st.muted ? Theme::alert : T.accentColor);
+        }
+
+        std::snprintf(pctBuf, sizeof(pctBuf), "%d%%", static_cast<int>(std::lround(st.volume * 100.0)));
+        TextStyle spSt{T.fontFamily, T.px(10), FontWeight::DemiBold, true};
+        tr.drawTextRightVCentered(gl, pctBuf, sx + sw, rcy, spSt, st.muted ? Theme::text3 : Theme::text2);
+
+        streamHits_.push_back({st.index, barRect, muteRect});
+        sy += T.pxf(34);
+    }
+}
+
+// ───────────────────────── Media Panel (MediaPanel.qml + MediaCard.qml) ─────────────────────────
+
+void PanelManager::drawMedia(GlRenderer& gl, TextRenderer& tr, IconCache& icons, float w, float /*h*/) {
+    const auto& T = Theme::instance();
+    const auto& hub = ServiceHub::instance();
+    const auto& med = hub.media;
+
+    float curY = 0.0f;
+
+    if (!med.hasPlayer()) {
+        float eh = T.pxf(110);
+        gl.drawRoundedRect(0, curY, w, eh, T.pxf(20), Theme::card);
+        tr.drawIcon(gl, "music_off", w * 0.5f, curY + T.pxf(40), T.px(30), Theme::text3);
+        TextStyle st{T.fontFamily, T.px(13), FontWeight::Regular};
+        tr.drawTextCentered(gl, "No active player", w * 0.5f, curY + T.pxf(76), st, Theme::text2);
+        mediaPlayerPillHits_.clear();
+        return;
+    }
+
+    // iOS Dynamic Island MediaCard (pure black #000000, radius 20px, 8px margins)
+    float cardH = T.pxf(134);
+    const auto& sinks = hub.audio.sinks();
+    int showSinks = mediaSinkMenuOpen_ ? std::min<int>(4, static_cast<int>(sinks.size())) : 0;
+    if (mediaSinkMenuOpen_) cardH += T.pxf(28) + showSinks * T.pxf(34);
+
+    gl.drawRoundedRect(0, curY, w, cardH, T.pxf(20), Theme::bg);
+
+    float inX = T.pxf(8);
+    float inW = w - T.pxf(16);
+    float y = curY + T.pxf(8);
+
+    // 1. Top Row (50px): 50x50 album art + Bold 14px title / 12px artist + 4-band AudioWave
+    float artS = T.pxf(50);
+    gl.drawRoundedRect(inX, y, artS, artS, T.pxf(12), Color::rgba(1, 1, 1, 0.08f));
+    GLuint artTex = icons.getTexture(med.artUrl(), T.px(112));
+    if (artTex != 0) {
+        gl.drawTexture(artTex, inX, y, artS, artS, Color(1, 1, 1, 1), T.pxf(12));
+    } else {
+        tr.drawIcon(gl, "music_note", inX + artS * 0.5f, y + artS * 0.5f, T.px(22), Theme::text3);
+    }
+
+    // 4-band AudioWave on right (cava-driven via SpectrumService)
+    float waveW = T.pxf(16);
+    float waveX = inX + inW - waveW;
+    float waveCy = y + artS * 0.5f;
+    Color waveCol = med.playing() ? icons.getAccentColor(med.artUrl()) : Theme::text3;
+    for (int b = 0; b < 4; ++b) {
+        float lvl = med.playing() ? (hub.spectrum.available()
+                                         ? hub.spectrum.level(b)
+                                         : (0.30f + 0.70f * (0.5f + 0.5f * std::sin(static_cast<float>(mediaWavePhaseMs_ / 380.0) + b * 1.15f))))
+                                  : 0.0f;
+        float bh = T.pxf(3.5f) + T.pxf(14.5f) * lvl;
+        gl.drawRoundedRect(waveX + b * T.pxf(3.8f), waveCy - bh * 0.5f, T.pxf(2.2f), bh,
+                           T.pxf(1.1f), waveCol);
+    }
+
+    float tx = inX + artS + T.pxf(12);
+    int maxW = static_cast<int>(waveX - tx - T.pxf(10));
+    TextStyle titleSt{T.fontFamily, T.px(14), FontWeight::Bold, false, 0, maxW};
+    tr.drawTextVCentered(gl, med.trackTitle().empty() ? "No media playing" : med.trackTitle(),
+                         tx, y + T.pxf(17), titleSt, Theme::text);
+    TextStyle artSt{T.fontFamily, T.px(12), FontWeight::Regular, false, 0, maxW};
+    tr.drawTextVCentered(gl, med.trackArtist(), tx, y + T.pxf(35), artSt, Color::rgba(1, 1, 1, 0.58f));
+
+    y += artS + T.pxf(8);
+
+    // 2. Middle Row (18px): elapsed | 6px Bar | -remaining
+    float midCy = y + T.pxf(9);
+    std::string elapsedStr = MediaService::fmtTime(med.trackPosSec());
+    double remSec = std::max(0.0, med.trackLenSec() - med.trackPosSec());
+    std::string remStr = "-" + MediaService::fmtTime(remSec);
+    TextStyle timeSt{T.fontFamily, T.px(11), FontWeight::Regular, true};
+    int ew = 0, eh = 0, rw = 0, rh = 0;
+    tr.measureText(elapsedStr, timeSt, ew, eh);
+    tr.measureText(remStr, timeSt, rw, rh);
+
+    tr.drawTextVCentered(gl, elapsedStr, inX, midCy, timeSt, Color::rgba(1, 1, 1, 0.52f));
+    tr.drawTextRightVCentered(gl, remStr, inX + inW, midCy, timeSt, Color::rgba(1, 1, 1, 0.52f));
+
+    float barX = inX + static_cast<float>(ew) + T.pxf(8);
+    float barW = std::max(T.pxf(40), inW - static_cast<float>(ew + rw) - T.pxf(16));
+    mediaProgBar_.draw(gl, barX, midCy - T.pxf(3), barW, T.pxf(6), Color::rgba(1, 1, 1, 0.62f));
+
+    y += T.pxf(18 + 8);
+
+    // 3. Bottom Row (34px): Star | fast_rewind | pause/play | fast_forward | podcasts (output sink)
+    float botCy = y + T.pxf(17);
+    float smallS = T.pxf(32);
+    float sideS = T.pxf(34);
+    float playS = T.pxf(38);
+    float cx = inX + inW * 0.5f;
+
+    mediaStarHit_ = Rect{inX + T.pxf(6), botCy - smallS * 0.5f, smallS, smallS};
+    mediaPrevHit_ = Rect{cx - playS * 0.5f - T.pxf(22) - sideS, botCy - sideS * 0.5f, sideS, sideS};
+    mediaPlayHit_ = Rect{cx - playS * 0.5f, botCy - playS * 0.5f, playS, playS};
+    mediaNextHit_ = Rect{cx + playS * 0.5f + T.pxf(22), botCy - sideS * 0.5f, sideS, sideS};
+    mediaSinkBtnHit_ = Rect{inX + inW - T.pxf(6) - smallS, botCy - smallS * 0.5f, smallS, smallS};
+
+    // Star
+    {
+        float sc = mediaStarScale_.valuef();
+        gl.pushTransform(mediaStarHit_.x, mediaStarHit_.y, sc, sc, smallS * 0.5f, smallS * 0.5f);
+        if (mediaHoveredBtn_ == 0) gl.drawRoundedRect(0, 0, smallS, smallS, smallS * 0.5f, Color::rgba(1, 1, 1, 0.08f));
+        tr.drawIcon(gl, "star", smallS * 0.5f, smallS * 0.5f, T.px(20),
+                    mediaStarred_ ? Theme::green : Color::rgba(1, 1, 1, 0.42f));
+        gl.popTransform();
+    }
+    // Rewind
+    {
+        float sc = mediaPrevScale_.valuef();
+        gl.pushTransform(mediaPrevHit_.x, mediaPrevHit_.y, sc, sc, sideS * 0.5f, sideS * 0.5f);
+        if (mediaHoveredBtn_ == 1) gl.drawRoundedRect(0, 0, sideS, sideS, sideS * 0.5f, Color::rgba(1, 1, 1, 0.08f));
+        tr.drawIcon(gl, "fast_rewind", sideS * 0.5f, sideS * 0.5f, T.px(24), Theme::text);
+        gl.popTransform();
+    }
+    // Play / Pause (pure white icon, subtle hover halo — exact MediaCard.qml lines 242-265)
+    {
+        float sc = mediaPlayScale_.valuef();
+        gl.pushTransform(mediaPlayHit_.x, mediaPlayHit_.y, sc, sc, playS * 0.5f, playS * 0.5f);
+        if (mediaHoveredBtn_ == 2) gl.drawRoundedRect(0, 0, playS, playS, playS * 0.5f, Color::rgba(1, 1, 1, 0.10f));
+        tr.drawIcon(gl, med.playing() ? "pause" : "play_arrow", playS * 0.5f, playS * 0.5f, T.px(28), Theme::text);
+        gl.popTransform();
+    }
+    // Forward
+    {
+        float sc = mediaNextScale_.valuef();
+        gl.pushTransform(mediaNextHit_.x, mediaNextHit_.y, sc, sc, sideS * 0.5f, sideS * 0.5f);
+        if (mediaHoveredBtn_ == 3) gl.drawRoundedRect(0, 0, sideS, sideS, sideS * 0.5f, Color::rgba(1, 1, 1, 0.08f));
+        tr.drawIcon(gl, "fast_forward", sideS * 0.5f, sideS * 0.5f, T.px(24), Theme::text);
+        gl.popTransform();
+    }
+    // Audio Output Sink toggle
+    {
+        float sc = mediaSinkScale_.valuef();
+        gl.pushTransform(mediaSinkBtnHit_.x, mediaSinkBtnHit_.y, sc, sc, smallS * 0.5f, smallS * 0.5f);
+        if (mediaSinkMenuOpen_ || mediaHoveredBtn_ == 4) {
+            gl.drawRoundedRect(0, 0, smallS, smallS, smallS * 0.5f,
+                               mediaSinkMenuOpen_ ? Color::rgba(1, 1, 1, 0.16f) : Color::rgba(1, 1, 1, 0.08f));
+        }
+        tr.drawIcon(gl, "podcasts", smallS * 0.5f, smallS * 0.5f, T.px(20),
+                    mediaSinkMenuOpen_ ? Theme::text : Color::rgba(1, 1, 1, 0.55f));
+        gl.popTransform();
+    }
+
+    // 4. Expandable Audio Output Sink List (inside MediaCard)
+    mediaSinkRowHits_.clear();
+    if (mediaSinkMenuOpen_) {
+        y += T.pxf(34 + 8);
+        gl.drawRoundedRect(inX, y, inW, 1.0f, 0.0f, Color::rgba(1, 1, 1, 0.10f));
+        y += T.pxf(6);
+        TextStyle hdrSt{T.fontFamily, T.px(10), FontWeight::Medium};
+        tr.drawTextVCentered(gl, "Audio Output", inX, y + T.pxf(6), hdrSt, Color::rgba(1, 1, 1, 0.45f));
+        y += T.pxf(16);
+
+        for (int i = 0; i < showSinks; ++i) {
+            const auto& s = sinks[static_cast<size_t>(i)];
+            float rh2 = T.pxf(30);
+            Rect r{inX, y, inW, rh2};
+            mediaSinkRowHits_.push_back(r);
+            gl.drawRoundedRect(r.x, r.y, r.w, r.h, T.pxf(8),
+                               s.isDefault ? Color::rgba(1, 1, 1, 0.14f) : Color::rgba(1, 1, 1, 0.04f));
+            tr.drawIcon(gl, s.icon, r.x + T.pxf(15), r.y + rh2 * 0.5f, T.px(14),
+                        s.isDefault ? Theme::text : Color::rgba(1, 1, 1, 0.55f));
+            TextStyle sSt{T.fontFamily, T.px(11), s.isDefault ? FontWeight::DemiBold : FontWeight::Regular,
+                          false, 0, static_cast<int>(inW - T.pxf(50))};
+            tr.drawTextVCentered(gl, s.description, r.x + T.pxf(30), r.y + rh2 * 0.5f,
+                                 sSt, s.isDefault ? Theme::text : Color::rgba(1, 1, 1, 0.72f));
+            if (s.isDefault) {
+                tr.drawIcon(gl, "check", r.x + r.w - T.pxf(15), r.y + rh2 * 0.5f, T.px(14), Theme::text);
+            }
+            y += T.pxf(34);
+        }
+    }
+
+    // 5. Player switcher chips below card (white active / Theme.card inactive)
+    mediaPlayerPillHits_.clear();
+    auto players = med.playerNames();
+    if (players.size() > 1) {
+        float py = curY + cardH + T.pxf(10);
+        float px = 0.0f;
+        float ph = T.pxf(26);
+        TextStyle cSt{T.fontFamily, T.px(11), FontWeight::Medium};
+        for (size_t i = 0; i < players.size(); ++i) {
+            int tw = 0, th = 0;
+            tr.measureText(players[i], cSt, tw, th);
+            float pw = static_cast<float>(tw) + T.pxf(22);
+            bool active = (static_cast<int>(i) == med.activePlayerIdx());
+            gl.drawRoundedRect(px, py, pw, ph, ph * 0.5f, active ? Theme::text : Theme::card);
+            tr.drawTextCentered(gl, players[i], px + pw * 0.5f, py + ph * 0.5f,
+                                cSt, active ? Color::hex(0x000000) : Theme::text);
+            mediaPlayerPillHits_.push_back(Rect{px, py, pw, ph});
+            px += pw + T.pxf(6);
+        }
+    }
+}
+
+// ───────────────────────── Weather Panel (WeatherPanel.qml) ─────────────────────────
+
+void PanelManager::drawWeather(GlRenderer& gl, TextRenderer& tr, float w, float /*h*/) {
+    const auto& T = Theme::instance();
+    const auto& wth = ServiceHub::instance().weather;
+
+    // Top row: Left Current card (210x112) + Right Hourly card (w-220 x 112), gap 10px
+    float topH = T.pxf(112);
+    float leftW = T.pxf(210);
+    float gap = T.pxf(10);
+    float rightW = w - leftW - gap;
+
+    // 1. Current weather card (radius 20px, Theme.card)
+    gl.drawRoundedRect(0, 0, leftW, topH, T.pxf(20), Theme::card);
+
+    // City pill button (height 24px, radius 12px)
+    TextStyle citySt{T.fontFamily, T.px(11), FontWeight::DemiBold, false, 0, T.px(135)};
+    int ctw = 0, cth = 0;
+    tr.measureText(wth.city(), citySt, ctw, cth);
+    float pillW = std::min(leftW - T.pxf(24), static_cast<float>(ctw) + T.pxf(42));
+    float pillH = T.pxf(24);
+    weatherCityBtn_ = Rect{T.pxf(12), T.pxf(12), pillW, pillH};
+    {
+        float sc = weatherCityScale_.valuef();
+        gl.pushTransform(weatherCityBtn_.x, weatherCityBtn_.y, sc, sc, pillW * 0.5f, pillH * 0.5f);
+        gl.drawRoundedRect(0, 0, pillW, pillH, pillH * 0.5f,
+                           weatherCityHovered_ ? Color::rgba(1, 1, 1, 0.14f) : Color::rgba(1, 1, 1, 0.06f),
+                           1.0f, weatherCityHovered_ ? Color::rgba(1, 1, 1, 0.24f) : Color::rgba(1, 1, 1, 0.10f));
+        tr.drawIcon(gl, "location_on", T.pxf(13), pillH * 0.5f, T.px(13), T.accentColor);
+        tr.drawTextVCentered(gl, wth.city(), T.pxf(23), pillH * 0.5f, citySt, Theme::text);
+        tr.drawIcon(gl, "refresh", pillW - T.pxf(12), pillH * 0.5f, T.px(13),
+                    wth.loading() ? Theme::blue : Theme::text2);
+        gl.popTransform();
+    }
+
+    // Large icon (30px) + Bold 30px temp
+    tr.drawIcon(gl, wth.icon(), T.pxf(27), T.pxf(62), T.px(30), wth.iconColor());
+    char tbuf[32];
+    std::snprintf(tbuf, sizeof(tbuf), "%d°", wth.temp());
+    TextStyle bigTempSt{T.fontFamily, T.px(30), FontWeight::Bold, true};
+    tr.drawTextVCentered(gl, wth.ready() ? tbuf : "--°", T.pxf(50), T.pxf(62), bigTempSt, Theme::text);
+
+    // Summary line: desc · Feels X° · Y m/s
+    char sbuf[96];
+    std::snprintf(sbuf, sizeof(sbuf), "%s · Feels %d° · %.1f m/s",
+                  wth.desc().c_str(), wth.feelsLike(), wth.wind() / 3.6);
+    TextStyle sumSt{T.fontFamily, T.px(10), FontWeight::Regular, false, 0, static_cast<int>(leftW - T.pxf(24))};
+    tr.drawTextVCentered(gl, sbuf, T.pxf(12), T.pxf(94), sumSt, Theme::text2);
+
+    // 2. Hourly forecast card (right, 7 columns side-by-side — exact WeatherPanel.qml lines 207-249)
+    float hx = leftW + gap;
+    gl.drawRoundedRect(hx, 0, rightW, topH, T.pxf(20), Theme::card);
+    const auto& hourly = wth.hourly();
+    if (!hourly.empty()) {
+        int cnt = std::min<int>(7, static_cast<int>(hourly.size()));
+        float innerW = rightW - T.pxf(20);
+        float colW = innerW / static_cast<float>(cnt);
+        float startX = hx + T.pxf(10);
+        TextStyle hTimeSt{T.fontFamily, T.px(10), FontWeight::Regular, true};
+        TextStyle hTempSt{T.fontFamily, T.px(12), FontWeight::DemiBold, true};
+        for (int i = 0; i < cnt; ++i) {
+            float cx = startX + (static_cast<float>(i) + 0.5f) * colW;
+            const auto& hItem = hourly[static_cast<size_t>(i)];
+            tr.drawTextCentered(gl, hItem.time, cx, T.pxf(28), hTimeSt, Theme::text2);
+            tr.drawIcon(gl, hItem.icon, cx, T.pxf(56), T.px(19), hItem.iconColor);
+            std::snprintf(tbuf, sizeof(tbuf), "%d°", hItem.temp);
+            tr.drawTextCentered(gl, tbuf, cx, T.pxf(84), hTempSt, Theme::text);
+        }
+    }
+
+    // 3. 7-day forecast card (bottom, full width, height 88px, radius 20px — exact WeatherPanel.qml lines 253-295)
+    float dy = topH + gap;
+    float dailyH = T.pxf(88);
+    gl.drawRoundedRect(0, dy, w, dailyH, T.pxf(20), Theme::card);
+    const auto& daily = wth.daily();
+    if (!daily.empty()) {
+        int dcnt = std::min<int>(7, static_cast<int>(daily.size()));
+        float innerW = w - T.pxf(20);
+        float colW = innerW / static_cast<float>(dcnt);
+        float startX = T.pxf(10);
+        TextStyle dDaySt{T.fontFamily, T.px(12), FontWeight::DemiBold};
+        TextStyle dTempSt{T.fontFamily, T.px(11), FontWeight::Regular, true};
+        for (int i = 0; i < dcnt; ++i) {
+            float cx = startX + (static_cast<float>(i) + 0.5f) * colW;
+            const auto& d = daily[static_cast<size_t>(i)];
+            tr.drawTextCentered(gl, d.day, cx, dy + T.pxf(22), dDaySt, Theme::text);
+            tr.drawIcon(gl, d.icon, cx, dy + T.pxf(46), T.px(18), d.iconColor);
+            std::snprintf(tbuf, sizeof(tbuf), "%d° / %d°", d.maxTemp, d.minTemp);
+            tr.drawTextCentered(gl, tbuf, cx, dy + T.pxf(68), dTempSt, Theme::text2);
+        }
+    }
+}
+
+// ───────────────────────── Placeholder Panel ─────────────────────────
+
+void PanelManager::drawPlaceholder(GlRenderer& gl, TextRenderer& tr, const std::string& panelName, float w, float h) {
+    const auto& T = Theme::instance();
+    std::string icon = "widgets";
+    std::string title = panelName;
+    if (panelName == "sysmon") { icon = "speed"; title = "System Monitor"; }
+    else if (panelName == "recorder") { icon = "videocam"; title = "Screen Recorder"; }
+    else if (panelName == "timer") { icon = "timer"; title = "Timer"; }
+    else if (panelName == "wallpaper") { icon = "wallpaper"; title = "Wallpapers"; }
+    else if (panelName == "clipboard") { icon = "content_paste"; title = "Clipboard"; }
+    else if (panelName == "notes") { icon = "edit_note"; title = "Notes"; }
+    else if (panelName == "settings") { icon = "settings"; title = "Settings"; }
+    else if (panelName == "power") { icon = "power_settings_new"; title = "Power"; }
+
+    gl.drawRoundedRect(0, 0, w, h, T.pxf(18), Theme::card);
+    tr.drawIcon(gl, icon, w * 0.5f, h * 0.36f, T.px(26), Theme::text2);
+    TextStyle titleSt{T.fontFamily, T.px(13), FontWeight::DemiBold};
+    tr.drawTextCentered(gl, title, w * 0.5f, h * 0.62f, titleSt, Theme::text);
+    TextStyle subSt{T.fontFamily, T.px(11), FontWeight::Regular};
+    tr.drawTextCentered(gl, "Placeholder · Coming in next milestone", w * 0.5f, h * 0.80f, subSt, Theme::text3);
+}
+
+// ───────────────────────── Input Handling ─────────────────────────
+
+bool PanelManager::onPointerMove(const std::string& panelName, float lx, float ly, float w, float /*h*/) {
+    const auto& T = Theme::instance();
+    auto& hub = ServiceHub::instance();
+
+    if (panelName == "launcher") {
+        auto calc = Calculator::evaluate(launcherQuery_);
+        float listTop = T.pxf(53) + (calc.valid ? T.pxf(82) : 0.0f);
+        if (ly >= listTop) {
+            int row = static_cast<int>((ly - listTop) / T.pxf(52));
+            auto matches = hub.apps.search(launcherQuery_, 40);
+            int idx = launcherScroll_ + row;
+            if (idx >= 0 && idx < static_cast<int>(matches.size())) {
+                launcherHovered_ = idx;
+                launcherSelected_ = idx;
+                return true;
+            }
+        }
+        launcherHovered_ = -1;
+        return false;
+    }
+
+    if (panelName == "notifications") {
+        bool dndH = notifDndBtn_.contains(lx, ly);
+        bool clrH = notifClearBtn_.contains(lx, ly);
+        bool changed = (dndH != notifDndHovered_) || (clrH != notifClearHovered_);
+        notifDndHovered_ = dndH;
+        notifClearHovered_ = clrH;
+
+        float listTop = T.pxf(46);
+        int nextHov = -1;
+        if (ly >= listTop) {
+            int row = static_cast<int>((ly - listTop) / T.pxf(76));
+            int idx = notifScroll_ + row;
+            if (idx >= 0 && idx < static_cast<int>(hub.notifs.notifs().size())) {
+                nextHov = idx;
+            }
+        }
+        if (nextHov != notifHovered_) {
+            notifHovered_ = nextHov;
+            changed = true;
+        }
+        return changed;
+    }
+
+    if (panelName == "mixer") {
+        bool mh = mixerMasterMuteHit_.contains(lx, ly);
+        bool mch = mixerMicMuteHit_.contains(lx, ly);
+        bool changed = (mh != mixerMuteHovered_) || (mch != mixerMicMuteHovered_);
+        mixerMuteHovered_ = mh;
+        mixerMicMuteHovered_ = mch;
+
+        if (draggingMaster_ && mixerMasterHit_.w > 1.0f) {
+            double v = std::clamp(static_cast<double>((lx - mixerMasterHit_.x) / mixerMasterHit_.w), 0.0, 1.0);
+            hub.audio.setVolume(v);
+            return true;
+        }
+        if (draggingMic_ && mixerMicHit_.w > 1.0f) {
+            double v = std::clamp(static_cast<double>((lx - mixerMicHit_.x) / mixerMicHit_.w), 0.0, 1.0);
+            hub.audio.setMicVolume(v);
+            return true;
+        }
+        if (draggingStreamIdx_ >= 0 && draggingStreamIdx_ < static_cast<int>(streamHits_.size())) {
+            const auto& sh = streamHits_[static_cast<size_t>(draggingStreamIdx_)];
+            if (sh.barRect.w > 1.0f) {
+                double v = std::clamp(static_cast<double>((lx - sh.barRect.x) / sh.barRect.w), 0.0, 1.0);
+                hub.audio.setStreamVolume(sh.paIndex, v);
+                return true;
+            }
+        }
+        (void)w;
+        return changed;
+    }
+
+    if (panelName == "media") {
+        int prev = mediaHoveredBtn_;
+        if (mediaStarHit_.contains(lx, ly)) mediaHoveredBtn_ = 0;
+        else if (mediaPrevHit_.contains(lx, ly)) mediaHoveredBtn_ = 1;
+        else if (mediaPlayHit_.contains(lx, ly)) mediaHoveredBtn_ = 2;
+        else if (mediaNextHit_.contains(lx, ly)) mediaHoveredBtn_ = 3;
+        else if (mediaSinkBtnHit_.contains(lx, ly)) mediaHoveredBtn_ = 4;
+        else mediaHoveredBtn_ = -1;
+        return mediaHoveredBtn_ != prev;
+    }
+
+    if (panelName == "weather") {
+        bool ch = weatherCityBtn_.contains(lx, ly);
+        bool changed = (ch != weatherCityHovered_);
+        weatherCityHovered_ = ch;
+        return changed;
+    }
+
+    return false;
+}
+
+bool PanelManager::onPointerButton(const std::string& panelName, float lx, float ly, float /*w*/, float /*h*/,
+                                   int button, bool pressed) {
+    if (button != BTN_LEFT) return false;
+    const auto& T = Theme::instance();
+    auto& hub = ServiceHub::instance();
+
+    if (!pressed) {
+        draggingMaster_ = false;
+        draggingMic_ = false;
+        draggingStreamIdx_ = -1;
+        return false;
+    }
+
+    if (panelName == "launcher") {
+        if (!launcherQuery_.empty() && launcherClearBtn_.contains(lx, ly)) {
+            launcherQuery_.clear();
+            launcherSelected_ = 0;
+            launcherScroll_ = 0;
+            return true;
+        }
+        auto calc = Calculator::evaluate(launcherQuery_);
+        float cardTop = T.pxf(53);
+        if (calc.valid && ly >= cardTop && ly <= cardTop + T.pxf(74)) {
+            Calculator::copyToClipboard(calc.formatted);
+            calcJustCopied_ = calc.formatted;
+            calcCopiedTimerMs_ = 1600.0;
+            return true;
+        }
+        float listTop = cardTop + (calc.valid ? T.pxf(82) : 0.0f);
+        if (ly >= listTop) {
+            int row = static_cast<int>((ly - listTop) / T.pxf(52));
+            auto matches = hub.apps.search(launcherQuery_, 40);
+            int idx = launcherScroll_ + row;
+            if (idx >= 0 && idx < static_cast<int>(matches.size())) {
+                hub.apps.launch(*matches[static_cast<size_t>(idx)]);
+                if (onRequestCollapse) onRequestCollapse();
+                return true;
+            }
+        }
+        return false;
+    }
+
+    if (panelName == "notifications") {
+        if (notifDndBtn_.contains(lx, ly)) {
+            notifDndScale_.restartFrom(0.93, 1.0);
+            hub.notifs.toggleDnd();
+            return true;
+        }
+        if (notifClearBtn_.contains(lx, ly)) {
+            notifClearScale_.restartFrom(0.93, 1.0);
+            hub.notifs.clearAll();
+            return true;
+        }
+        for (const auto& hit : notifDismissHits_) {
+            if (hit.rect.contains(lx, ly)) {
+                hub.notifs.dismissNotif(hit.id);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    if (panelName == "mixer") {
+        if (mixerMasterMuteHit_.contains(lx, ly)) {
+            mixerMuteScale_.restartFrom(0.90, 1.0);
+            hub.audio.toggleMute();
+            return true;
+        }
+        if (mixerMasterHit_.contains(lx, ly)) {
+            draggingMaster_ = true;
+            double v = std::clamp(static_cast<double>((lx - mixerMasterHit_.x) / mixerMasterHit_.w), 0.0, 1.0);
+            hub.audio.setVolume(v);
+            return true;
+        }
+        if (mixerMicMuteHit_.contains(lx, ly)) {
+            mixerMicMuteScale_.restartFrom(0.88, 1.0);
+            hub.audio.toggleMicMute();
+            return true;
+        }
+        if (mixerMicHit_.contains(lx, ly)) {
+            draggingMic_ = true;
+            double v = std::clamp(static_cast<double>((lx - mixerMicHit_.x) / mixerMicHit_.w), 0.0, 1.0);
+            hub.audio.setMicVolume(v);
+            return true;
+        }
+        for (size_t i = 0; i < sinkPillHits_.size(); ++i) {
+            if (sinkPillHits_[i].contains(lx, ly)) {
+                hub.audio.setDefaultSinkByIndex(static_cast<int>(i));
+                return true;
+            }
+        }
+        for (size_t i = 0; i < streamHits_.size(); ++i) {
+            if (streamHits_[i].muteRect.contains(lx, ly)) {
+                hub.audio.toggleStreamMute(streamHits_[i].paIndex);
+                return true;
+            }
+            if (streamHits_[i].barRect.contains(lx, ly)) {
+                draggingStreamIdx_ = static_cast<int>(i);
+                double v = std::clamp(
+                    static_cast<double>((lx - streamHits_[i].barRect.x) / streamHits_[i].barRect.w), 0.0, 1.0);
+                hub.audio.setStreamVolume(streamHits_[i].paIndex, v);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    if (panelName == "media") {
+        if (mediaStarHit_.contains(lx, ly)) {
+            mediaStarScale_.restartFrom(0.88, 1.0);
+            mediaStarred_ = !mediaStarred_;
+            return true;
+        }
+        if (mediaPrevHit_.contains(lx, ly)) {
+            mediaPrevScale_.restartFrom(0.86, 1.0);
+            hub.media.prevTrack();
+            return true;
+        }
+        if (mediaPlayHit_.contains(lx, ly)) {
+            mediaPlayScale_.restartFrom(0.86, 1.0);
+            hub.media.togglePlay();
+            return true;
+        }
+        if (mediaNextHit_.contains(lx, ly)) {
+            mediaNextScale_.restartFrom(0.86, 1.0);
+            hub.media.nextTrack();
+            return true;
+        }
+        if (mediaSinkBtnHit_.contains(lx, ly)) {
+            mediaSinkScale_.restartFrom(0.88, 1.0);
+            mediaSinkMenuOpen_ = !mediaSinkMenuOpen_;
+            return true;
+        }
+        for (size_t i = 0; i < mediaSinkRowHits_.size(); ++i) {
+            if (mediaSinkRowHits_[i].contains(lx, ly)) {
+                hub.audio.setDefaultSinkByIndex(static_cast<int>(i));
+                mediaSinkMenuOpen_ = false;
+                return true;
+            }
+        }
+        for (size_t i = 0; i < mediaPlayerPillHits_.size(); ++i) {
+            if (mediaPlayerPillHits_[i].contains(lx, ly)) {
+                hub.media.selectPlayer(static_cast<int>(i));
+                return true;
+            }
+        }
+        return false;
+    }
+
+    if (panelName == "weather") {
+        if (weatherCityBtn_.contains(lx, ly)) {
+            weatherCityScale_.restartFrom(0.95, 1.0);
+            hub.weather.refresh();
+            return true;
+        }
+        return false;
+    }
+
+    return false;
+}
+
+bool PanelManager::onWheel(const std::string& panelName, float deltaY) {
+    int step = (deltaY > 0.0f) ? -1 : 1;
+    if (panelName == "launcher") {
+        launcherScroll_ = std::max(0, launcherScroll_ + step);
+        return true;
+    }
+    if (panelName == "notifications") {
+        notifScroll_ = std::max(0, notifScroll_ + step);
+        return true;
+    }
+    if (panelName == "mixer" || panelName == "media") {
+        ServiceHub::instance().audio.stepVolume(deltaY > 0.0f ? 0.03 : -0.03);
+        return true;
+    }
+    return false;
+}
+
+bool PanelManager::onKeyPress(const std::string& panelName, uint32_t keysym, const std::string& utf8) {
+    auto& hub = ServiceHub::instance();
+
+    if (panelName == "notifications") {
+        if (keysym == XKB_KEY_d || keysym == XKB_KEY_D || utf8 == "d" || utf8 == "в") {
+            hub.notifs.toggleDnd();
+            return true;
+        }
+        if (keysym == XKB_KEY_c || keysym == XKB_KEY_C || keysym == XKB_KEY_Delete ||
+            utf8 == "c" || utf8 == "с") {
+            hub.notifs.clearAll();
+            return true;
+        }
+        return false;
+    }
+
+    if (panelName == "mixer") {
+        if (keysym == XKB_KEY_m || keysym == XKB_KEY_M || utf8 == "m" || utf8 == "ь") {
+            hub.audio.toggleMute();
+            return true;
+        }
+        if (keysym == XKB_KEY_i || keysym == XKB_KEY_I || utf8 == "i" || utf8 == "ш") {
+            hub.audio.toggleMicMute();
+            return true;
+        }
+        if (keysym == XKB_KEY_Left || keysym == XKB_KEY_Down) {
+            hub.audio.stepVolume(-0.04);
+            return true;
+        }
+        if (keysym == XKB_KEY_Right || keysym == XKB_KEY_Up) {
+            hub.audio.stepVolume(0.04);
+            return true;
+        }
+        return false;
+    }
+
+    if (panelName == "media") {
+        if (keysym == XKB_KEY_space) { hub.media.togglePlay(); return true; }
+        if (keysym == XKB_KEY_Left) { hub.media.prevTrack(); return true; }
+        if (keysym == XKB_KEY_Right) { hub.media.nextTrack(); return true; }
+        if (keysym == XKB_KEY_Up) { hub.audio.stepVolume(0.04); return true; }
+        if (keysym == XKB_KEY_Down) { hub.audio.stepVolume(-0.04); return true; }
+        if (keysym == XKB_KEY_m || keysym == XKB_KEY_M || utf8 == "m" || utf8 == "ь") {
+            hub.audio.toggleMute();
+            return true;
+        }
+        return false;
+    }
+
+    if (panelName == "weather") {
+        if (keysym == XKB_KEY_r || keysym == XKB_KEY_R || utf8 == "r" || utf8 == "к") {
+            hub.weather.refresh();
+            return true;
+        }
+        return false;
+    }
+
+    if (panelName != "launcher") return false;
+
+    auto calc = Calculator::evaluate(launcherQuery_);
+    auto matches = hub.apps.search(launcherQuery_, 40);
+
+    if (keysym == XKB_KEY_BackSpace) {
+        if (!launcherQuery_.empty()) {
+            launcherQuery_ = popUtf8Char(launcherQuery_);
+            auto nextCalc = Calculator::evaluate(launcherQuery_);
+            launcherSelected_ = nextCalc.valid ? -1 : 0;
+            launcherScroll_ = 0;
+            caret_.resetBlink();
+            return true;
+        }
+        return false;
+    }
+    if (keysym == XKB_KEY_Down) {
+        int maxIdx = static_cast<int>(matches.size()) - 1;
+        if (maxIdx >= 0) {
+            launcherSelected_ = std::min(maxIdx, launcherSelected_ + 1);
+            int maxRows = calc.valid ? 4 : 6;
+            if (launcherSelected_ >= launcherScroll_ + maxRows) launcherScroll_ = launcherSelected_ - (maxRows - 1);
+        }
+        return true;
+    }
+    if (keysym == XKB_KEY_Up) {
+        int minIdx = calc.valid ? -1 : 0;
+        launcherSelected_ = std::max(minIdx, launcherSelected_ - 1);
+        if (launcherSelected_ >= 0 && launcherSelected_ < launcherScroll_) {
+            launcherScroll_ = launcherSelected_;
+        }
+        return true;
+    }
+    if (keysym == XKB_KEY_Return || keysym == XKB_KEY_KP_Enter) {
+        if (calc.valid && (matches.empty() || launcherSelected_ == -1)) {
+            Calculator::copyToClipboard(calc.formatted);
+            calcJustCopied_ = calc.formatted;
+            calcCopiedTimerMs_ = 1600.0;
+            return true;
+        }
+        if (launcherSelected_ >= 0 && launcherSelected_ < static_cast<int>(matches.size())) {
+            hub.apps.launch(*matches[static_cast<size_t>(launcherSelected_)]);
+            if (onRequestCollapse) onRequestCollapse();
+            return true;
+        }
+        return true;
+    }
+    if (!utf8.empty() && static_cast<unsigned char>(utf8[0]) >= 0x20) {
+        launcherQuery_ += utf8;
+        auto nextCalc = Calculator::evaluate(launcherQuery_);
+        launcherSelected_ = nextCalc.valid ? -1 : 0;
+        launcherScroll_ = 0;
+        caret_.resetBlink();
+        return true;
+    }
+    return false;
+}
+
+} // namespace dn

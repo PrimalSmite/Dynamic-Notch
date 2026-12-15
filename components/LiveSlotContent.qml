@@ -107,6 +107,7 @@ Row {
             AudioWave {
                 visible: root.part === "right" && !callRow.ringing
                 anchors.verticalCenter: parent.verticalCenter
+                mode: "call"
                 active: root.visible && Calls.inCall && !Calls.deafened
                 color: callRow.muted ? Theme.red : Theme.text
                 Behavior on color { ColorAnimation { duration: 220 } }

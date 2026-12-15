@@ -415,7 +415,7 @@ PanelWindow {
         }
         lastOsd = kind;
         osd = kind;
-        if (kind === "rec_countdown" || kind === "call") {
+        if (kind === "rec_countdown" || (kind === "call" && Calls.ringing)) {
             osdTimer.stop();
             return;
         }
@@ -915,10 +915,10 @@ PanelWindow {
             onHoveredChanged: {
                 if (hovered) {
                     collapseTimer.stop();
-                    if (win.mode === "osd" && win.osd !== "rec_countdown" && win.osd !== "call") osdTimer.stop();
+                    if (win.mode === "osd" && win.osd !== "rec_countdown" && !(win.osd === "call" && Calls.ringing)) osdTimer.stop();
                 } else {
                     if (win.mode === "dashboard" && IslandPrefs.autoCollapse && !win.trayMenuOpen) collapseTimer.restart();
-                    else if (win.mode === "osd" && win.osd !== "rec_countdown" && win.osd !== "call") osdTimer.restart();
+                    else if (win.mode === "osd" && win.osd !== "rec_countdown" && !(win.osd === "call" && Calls.ringing)) osdTimer.restart();
                 }
             }
         }

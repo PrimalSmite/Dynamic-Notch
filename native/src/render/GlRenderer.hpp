@@ -1,0 +1,111 @@
+#pragma once
+
+#include "../core/Theme.hpp"
+#include <GLES3/gl3.h>
+#include <vector>
+
+namespace dn {
+
+struct Transform2D {
+    float tx = 0.0f;
+    float ty = 0.0f;
+    float sx = 1.0f;
+    float sy = 1.0f;
+    float alpha = 1.0f;
+
+    void applyPoint(float x, float y, float& ox, float& oy) const {
+        ox = tx + x * sx;
+        oy = ty + y * sy;
+    }
+};
+
+struct ClipBox {
+    float x = 0.0f;
+    float y = 0.0f;
+    float w = 10000.0f;
+    float h = 10000.0f;
+    float bottomRadius = 0.0f; // optional bottom corner radius clip (for notch body)
+};
+
+class GlRenderer {
+public:
+    GlRenderer() = default;
+    ~GlRenderer();
+
+    bool init();
+    void beginFrame(int logicalW, int logicalH, int bufferScale = 1);
+    void endFrame();
+    void setPixelSnap(bool snap) { pixelSnap_ = snap; }
+
+    // Transform & opacity stack
+    void pushTransform(float translateX, float translateY, float scaleX = 1.0f, float scaleY = 1.0f,
+                       float pivotX = 0.0f, float pivotY = 0.0f, float opacity = 1.0f);
+    void pushOpacity(float opacity);
+    void popTransform();
+    const Transform2D& currentTransform() const { return transformStack_.back(); }
+
+    // Analytical clip stack (supports rounded bottom corners of Notch)
+    void pushClip(float x, float y, float w, float h, float bottomRadius = 0.0f);
+    void popClip();
+    const ClipBox& currentClip() const { return clipStack_.back(); }
+
+    // 1. Dynamic Notch shape (components/NotchShape.qml):
+    //    Top edge attached to screen top, concave upper ears of radius `fillet`,
+    //    and convex bottom corners of radius `radius`.
+    void drawNotchShape(float x, float y, float bodyW, float bodyH,
+                        float radius, float fillet, const Color& color,
+                        const Color& glowColor = Color(0, 0, 0, 0),
+                        float glowOpacity = 0.0f, bool glowFull = true);
+
+    // 2. Rounded rectangle with optional 1px+ border and soft glow
+    void drawRoundedRect(float x, float y, float w, float h,
+                         float radius, const Color& fillColor,
+                         float borderWidth = 0.0f, const Color& borderColor = Color(0, 0, 0, 0));
+
+    // 3. Textured quad (for PangoCairo text/icons and Cairo canvas surfaces)
+    //    with optional rounded corner clipping mask
+    void drawTexture(GLuint texId, float x, float y, float w, float h,
+                     const Color& tint = Color(1, 1, 1, 1), float cornerRadius = 0.0f);
+
+    // 4. Offscreen FBO + 2-pass separable Gaussian blur for MorphView transitions
+    bool beginMorphLayer(int width, int height);
+    void endMorphLayer(float x, float y, int width, int height,
+                       float scale, float offsetY, float opacity, float blurRadius);
+
+    int viewportWidth() const { return vpW_; }
+    int viewportHeight() const { return vpH_; }
+
+private:
+    void ensureFboSize(int w, int h);
+
+    int vpW_ = 1920;
+    int vpH_ = 1080;
+    int activeTargetW_ = 1920;
+    int activeTargetH_ = 1080;
+    int bufferScale_ = 1;
+    bool pixelSnap_ = true;
+
+    GLuint vao_ = 0;
+    GLuint vbo_ = 0;
+
+    GLuint notchProg_ = 0;
+    GLuint rectProg_ = 0;
+    GLuint texProg_ = 0;
+    GLuint blurProg_ = 0;
+
+    // Offscreen FBOs for MorphView blur
+    int fboW_ = 0;
+    int fboH_ = 0;
+    GLuint fboA_ = 0;
+    GLuint texA_ = 0;
+    GLuint fboB_ = 0;
+    GLuint texB_ = 0;
+    bool inMorphLayer_ = false;
+    std::vector<Transform2D> savedTransformStack_;
+    std::vector<ClipBox> savedClipStack_;
+
+    std::vector<Transform2D> transformStack_;
+    std::vector<ClipBox> clipStack_;
+};
+
+} // namespace dn

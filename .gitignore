@@ -15,7 +15,7 @@ out.png
 *.kate-swp
 
 # Custom project, rebuilding the whole repo into c++
-native/
+native/build/
 
 # stuff
 docs/FEATURES-PROPOSAL.md
