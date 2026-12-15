@@ -24,12 +24,13 @@ This file gives AI coding agents and developers the context needed to work on **
 ├── LockScreen.qml              # WlSessionLock host (ext-session-lock-v1); zero surfaces while unlocked
 ├── LockSurfaceContent.qml      # Per-screen lock UI: password field, media, lyrics, clock, toasts
 ├── SettingsWindow.qml          # Standalone Hyprland/system settings app (FloatingWindow)
-├── services/                   # 28 QML singletons (pragma Singleton, import qs.services)
+├── services/                   # 29 QML singletons (pragma Singleton, import qs.services)
 │   ├── Apps.qml                # DesktopEntries search, launch-frequency scoring, pinned apps
 │   ├── Audio.qml               # PipeWire default sink/source, volume/mute, mic privacy detection
 │   ├── Auth.qml                # DEFERRED: polkit registration disabled; manual FIFO only (see KNOWN-ISSUES)
 │   ├── Brightness.qml          # Shared brightness controller (brightnessctl + cached DDC/CI buses)
 │   ├── Calculator.qml          # Engineering math engine (trig, logs, factorials, history)
+│   ├── Calls.qml               # Call state tracker, persistent Call ILA/LA state, Unix socket action bridge
 │   ├── Clipboard.qml           # cliphist watcher/history + thumbnail cache trigger
 │   ├── Clock.qml               # Shared clock tick (one timer for all consumers)
 │   ├── CpuProfile.qml          # CPU power profile controller (power-profiles-daemon via UPower)
@@ -181,6 +182,7 @@ Target name: `island` (`qs -p . ipc call island <command> [args...]`, or `qs ipc
 - **System & capture:** `dnd`, `record`, `refreshWeather`, `toggleKeepAwake`, `toggleNightLight`, `cycleCpuProfile`, `setCpuProfile <profile>`, `screenshotRegion`, `screenshotFull`, `screenshotTaken <mode>`
 - **Settings app:** `settingsApp`, `openSettingsCategory <category>`
 - **External Live Activity:** `liveStart <id> <label> <icon> <progress>`, `liveProgress <id> <progress> <label>`, `liveDone <id> <ok>`, `liveClear <id>`
+- **Calls (Discord/Vencord ILA/LA):** `callIncoming <id> <caller> <app> <avatar> <subtitle>`, `callActive <id> <caller> <app> <avatar> <subtitle>`, `callUpdate <id> <muted> <deafened>`, `callEnd <id>`, `callExpand`, `callMinimize`
 - **Session lock:** `lock`, `isLocked` (returns whether the session lock is currently engaged)
 - **Deferred:** `askpass <msg> <actionId> <replyFile>` is non-functional; see `docs/KNOWN-ISSUES.md`.
 

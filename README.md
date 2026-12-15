@@ -320,6 +320,21 @@ bind = , XF86AudioPrev,        exec, qs -p ~/.config/quickshell/dynamic-notch ip
 
 ---
 
+## Optional: Discord Call Live Activity (Vencord / Vesktop)
+
+Dynamic Notch includes a persistent **Call ILA** for incoming calls (Accept / Decline, right-click to minimize to regular LA) and an active **Call LA** wing (live call duration on the left, voice waveform on the right, click to Mute / Hangup).
+
+To connect Discord via the bundled Vencord userplugin:
+
+```bash
+./integrations/vencord/install.sh
+```
+
+Then fully restart Discord and enable **DynamicNotchCalls** in **Settings → Vencord → Plugins**.
+See [integrations/vencord/dynamicNotchCalls/README.md](integrations/vencord/dynamicNotchCalls/README.md) for Vesktop and manual build instructions.
+
+---
+
 ## Known Issues & Deferred Work
 
 - **Polkit / sudo askpass** (`auth`) is non-functional and shelved. Its polkit-agent registration is disabled so the shell cannot intercept system prompts; use the desktop's normal polkit agent.
