@@ -16,6 +16,10 @@ struct NotifItem {
     std::string summary;
     std::string body;
     std::string time;
+    std::string iconPath;            // resolved: app_icon / image-path / desktop app icon
+    int pixW = 0, pixH = 0;          // optional raw RGBA from image-data hint
+    std::vector<uint8_t> pixRgba;
+    uint64_t iconRev = 0;
 };
 
 // org.freedesktop.Notifications daemon over sdbus-c++.
@@ -42,13 +46,20 @@ public:
     void clearAll();
     void triggerTestNotification();
 
+    // Resolves a desktop-entry id / app name to an icon (name or path); wired to AppsService by ServiceHub
+    std::function<std::string(const std::string& desktopEntry, const std::string& appName)> resolveAppIcon;
+
     std::function<void()> onChanged;
     std::function<void()> onPopupNotif;
     std::function<void()> onDndChanged;
 
 private:
     static std::string currentTimeHHMM();
+    bool tryRequestName();
 
+    std::unique_ptr<sdbus::IProxy> ownerWatch_;
+
+    uint64_t iconRevCounter_ = 0;
     sdbus::IConnection* conn_ = nullptr;
     std::unique_ptr<sdbus::IObject> object_;
     bool registered_ = false;

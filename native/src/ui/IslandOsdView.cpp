@@ -769,8 +769,17 @@ void IslandWindow::renderOsdView(GlRenderer& gl, TextRenderer& tr, IconCache& ic
         tr.drawTextVCentered(gl, callerText, tx, cy + T.pxf(9), botSt, Theme::text);
     } else if (lastOsd_ == "notif") {
         const auto& n = hub.notifs.activePopup();
-        gl.drawRoundedRect(T.pxf(12), cy - T.pxf(16), T.pxf(32), T.pxf(32), T.pxf(9), Theme::blue.withAlpha(0.20f));
-        tr.drawIcon(gl, "notifications", T.pxf(28), cy, T.px(17), Theme::blue);
+        gl.drawRoundedRect(T.pxf(12), cy - T.pxf(16), T.pxf(32), T.pxf(32), T.pxf(9), Color::rgba(1, 1, 1, 0.08f));
+        GLuint nTex = n.iconPath.empty() ? 0 : icons.getTexture(n.iconPath, T.px(64));
+        if (nTex == 0 && !n.pixRgba.empty()) {
+            nTex = icons.getOrUploadRgba("notif:" + std::to_string(n.id) + "#" + std::to_string(n.iconRev),
+                                         n.pixW, n.pixH, n.pixRgba.data());
+        }
+        if (nTex != 0) {
+            gl.drawTexture(nTex, T.pxf(12), cy - T.pxf(16), T.pxf(32), T.pxf(32), Color(1, 1, 1, 1), T.pxf(9));
+        } else {
+            tr.drawIcon(gl, "notifications", T.pxf(28), cy, T.px(17), Theme::blue);
+        }
         float tx = T.pxf(54);
         int maxW = static_cast<int>(bw - tx - T.pxf(14));
         TextStyle sSt{T.fontFamily, T.px(12), FontWeight::Bold, false, 0, maxW};

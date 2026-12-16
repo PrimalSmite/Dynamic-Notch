@@ -862,7 +862,11 @@ void PanelManager::drawNotifications(GlRenderer& gl, TextRenderer& tr, IconCache
         float ix = T.pxf(12);
         float iy = ry + (cardH - iconS) * 0.5f;
         gl.drawRoundedRect(ix, iy, iconS, iconS, T.pxf(10), Color::rgba(1, 1, 1, 0.08f));
-        GLuint tex = icons.getTexture(n.appIcon, T.px(80));
+        GLuint tex = n.iconPath.empty() ? 0 : icons.getTexture(n.iconPath, T.px(80));
+        if (tex == 0 && !n.pixRgba.empty()) {
+            tex = icons.getOrUploadRgba("notif:" + std::to_string(n.id) + "#" + std::to_string(n.iconRev),
+                                        n.pixW, n.pixH, n.pixRgba.data());
+        }
         if (tex != 0) {
             gl.drawTexture(tex, ix, iy, iconS, iconS, Color(1, 1, 1, 1), T.pxf(10));
         } else {

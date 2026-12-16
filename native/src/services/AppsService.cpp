@@ -562,7 +562,11 @@ std::vector<std::string> AppsService::buildExecArgv(const std::string& execLine)
     return out;
 }
 
-void AppsService::launch(const DesktopApp& app) {
+void AppsService::launch(const DesktopApp& appRef) {
+    // Copy by value up front: caller usually passes a reference into visibleApps_,
+    // which rebuildVisibleList() clears and re-sorts before we read exec/workDir/terminal!
+    DesktopApp app = appRef;
+
     usage_[app.id] = score(app.id) + 1;
     if (prefs_) prefs_->saveUsage(usage_);
     rebuildVisibleList();
@@ -597,6 +601,9 @@ void AppsService::launch(const DesktopApp& app) {
             _exit(127);
         }
         _exit(0);
+    } else if (pid > 0) {
+        int st = 0;
+        waitpid(pid, &st, 0);
     }
 }
 

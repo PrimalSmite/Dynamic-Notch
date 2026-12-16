@@ -1,6 +1,7 @@
 #include "ServiceHub.hpp"
 #include "../core/Theme.hpp"
 
+#include <cctype>
 #include <cstdio>
 #include <ctime>
 
@@ -266,6 +267,22 @@ void ServiceHub::init(EventLoop& loop) {
         };
         notifs.onDndChanged = [this]() {
             if (onShowOsd) onShowOsd("dnd", 0);
+        };
+        notifs.resolveAppIcon = [this](const std::string& entry, const std::string& appName) -> std::string {
+            auto low = [](std::string v) {
+                for (auto& ch : v) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                return v;
+            };
+            std::string e = low(entry), n = low(appName);
+            if (e.size() > 8 && e.compare(e.size() - 8, 8, ".desktop") == 0) e.resize(e.size() - 8);
+            const DesktopApp* byName = nullptr;
+            for (const auto& a : apps.allApps()) {
+                std::string id = low(a.id);
+                if (!e.empty() && (id == e || id.find(e) != std::string::npos)) return a.icon;
+                if (!n.empty() && !byName && (low(a.name) == n || id == n)) byName = &a;
+            }
+            if (byName) return byName->icon;
+            return n; // fall back to icon theme name matching the app name
         };
         notifs.init(*dbusConn_);
 

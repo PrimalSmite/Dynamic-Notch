@@ -383,7 +383,7 @@ void IslandWindow::computeLayoutTargets(TextRenderer& tr) {
     }
 
     bool showNotifBadge = (hub.notifs.unread() > 0 || hub.notifs.dnd());
-    notifCompactW_ = showNotifBadge ? T.pxf(20) : 0.0f;
+    notifCompactW_ = 0.0f; // badge is dashboard-only
     notifDashW_ = showNotifBadge ? T.pxf(26) : 0.0f;
 
     TextStyle kbSt{T.fontFamily, T.px(11), FontWeight::DemiBold};
@@ -1034,7 +1034,7 @@ void IslandWindow::renderHomeView(GlRenderer& gl, TextRenderer& tr, IconCache& i
     float exactRowW = lwW + lwGap + wsCompactW_ + wsToClkGap + clkW +
                       (showWth ? (T.pxf(10) + wthW) : 0.0f) +
                       medGap + medW +
-                      (showNotif ? (T.pxf(8) + notifW) : 0.0f) +
+                      (showNotif ? (T.pxf(8) * p + notifW) : 0.0f) +
                       T.pxf(10) + kbW + trayW + rwGap + rwW;
     float x = (bw - exactRowW) * 0.5f;
 
@@ -1172,8 +1172,8 @@ void IslandWindow::renderHomeView(GlRenderer& gl, TextRenderer& tr, IconCache& i
     }
 
     // 5. Notification unread / DND indicator
-    if (showNotif) {
-        x += T.pxf(8);
+    if (showNotif && notifW > 0.5f) {
+        x += T.pxf(8) * p;
         notifPillHit_ = Rect{x, cy - T.pxf(12), notifW, T.pxf(24)};
         float sc = notifPillScale_.valuef();
         float hA = notifHoverAlpha_.valuef();
@@ -1185,7 +1185,7 @@ void IslandWindow::renderHomeView(GlRenderer& gl, TextRenderer& tr, IconCache& i
         }
         tr.drawIcon(gl, hub.notifs.dnd() ? "notifications_off" : "notifications",
                     notifW * 0.5f, T.pxf(12), T.px(14),
-                    hub.notifs.dnd() ? Theme::purple : Theme::blue);
+                    (hub.notifs.dnd() ? Theme::purple : Theme::blue).mulAlpha(dA));
         gl.popTransform();
         x += notifW;
     } else {

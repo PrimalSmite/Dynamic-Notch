@@ -308,10 +308,13 @@ void WallpapersService::apply(const std::string& path) {
         "elif command -v swww >/dev/null 2>&1; then "
         "  pgrep -x swww-daemon >/dev/null 2>&1 || (swww-daemon >/dev/null 2>&1 & sleep 0.25); "
         "  swww img \"$W\" --transition-type grow --transition-fps 60 --transition-duration 1.0 >/dev/null 2>&1 & "
-        "fi; "
-        "if command -v hyprpaper >/dev/null 2>&1 && command -v hyprctl >/dev/null 2>&1 && pgrep -x hyprpaper >/dev/null 2>&1; then "
-        "  hyprctl hyprpaper preload \"$W\" >/dev/null 2>&1; "
-        "  hyprctl hyprpaper wallpaper \",$W\" >/dev/null 2>&1; "
+        "elif command -v hyprpaper >/dev/null 2>&1 && command -v hyprctl >/dev/null 2>&1; then "
+        "  if ! pgrep -x hyprpaper >/dev/null 2>&1; then "
+        "    hyprpaper >/dev/null 2>&1 & "
+        "    sleep 0.35; "
+        "  fi; "
+        "  hyprctl hyprpaper preload \"$W\" >/dev/null 2>&1 || true; "
+        "  hyprctl hyprpaper wallpaper \",$W,cover\" >/dev/null 2>&1 || hyprctl hyprpaper wallpaper \",$W\" >/dev/null 2>&1; "
         "fi";
     proc::spawnDetachedSh(kApplyScript, {path, cacheDir_});
     if (onChanged) onChanged();
