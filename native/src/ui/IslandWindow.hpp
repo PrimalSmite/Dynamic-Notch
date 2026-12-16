@@ -58,6 +58,7 @@ public:
 private:
     void computeLayoutTargets(TextRenderer& tr);
     void rebuildDockButtons();
+    bool isAnyGeomAnimating() const;
     void computeAmbientGlow(Color& outColor, float& outOpacity, bool& outBreathing) const;
     void handleDockRightClick(const std::string& key);
     void handleWingClick(const std::string& kind, int button);
@@ -94,7 +95,7 @@ private:
     // ── Elastic Overshoot Impulse (Island.qml lines 750-773) ──
     double volStretchW_ = 0.0;
     double volStretchH_ = 0.0;
-    SpringValue volNudgeX_{0.0, 0.1};
+    SpringValue volNudgeX_{0.0, 0.02};
 
     // ── Ambient Rim Glow (Island.qml lines 820-862) ──
     TweenValue glowR_{0.0};
@@ -125,16 +126,17 @@ private:
     float layoutOsdW_ = 260.0f;
     float dashW_ = 460.0f;
     float activePanelInnerW_ = 420.0f;
+    float activePanelInnerH_ = 232.0f;
     float activePanelW_ = 448.0f;
     float activePanelH_ = 260.0f;
 
     // ── Home Surface Animations ──
-    SpringValue p_{0.0, 0.002};
+    SpringValue p_{0.0, 0.0005};
     TweenValue dashAlpha_{0.0};
     TweenValue compactAlpha_{1.0};
     TweenValue homeOpacity_{1.0};
-    SpringValue homeScale_{1.0, 0.01};
-    SpringValue topRowScale_{1.0, 0.01};
+    SpringValue homeScale_{1.0, 0.0005};
+    SpringValue topRowScale_{1.0, 0.0005};
 
     // ── Top Row Sub-Widgets & Pill Hover/Press Springs ──
     WorkspacesWidget workspaces_;
@@ -219,8 +221,8 @@ private:
 
     MorphViewState panelMorph_{0.85, -14.0};
     TweenValue panelAppearOpacity_{1.0};
-    SpringValue panelAppearScale_{1.0, 0.01};
-    SpringValue panelSlideX_{0.0, 0.25};
+    SpringValue panelAppearScale_{1.0, 0.0005};
+    SpringValue panelSlideX_{0.0, 0.02};
     PanelManager panels_;
 
     // ── Pointer Tracking ──

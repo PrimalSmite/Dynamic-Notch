@@ -153,7 +153,9 @@ GLuint TextRenderer::uploadCairoSurface(cairo_surface_t* surf, GLuint existingTe
 }
 
 const TextTextureEntry& TextRenderer::getOrRender(const std::string& text, const TextStyle& style) {
-    int sc = std::max(1, renderScale_);
+    int baseSc = std::max(1, renderScale_);
+    int ss = (baseSc == 1) ? std::clamp(Theme::instance().textSupersample, 1, 2) : 1;
+    int sc = baseSc * ss;
     std::string key = makeKey(text, style, sc);
     auto it = cache_.find(key);
     if (it != cache_.end()) {
@@ -187,10 +189,16 @@ const TextTextureEntry& TextRenderer::getOrRender(const std::string& text, const
         w = std::max(w, scaledStyle.pixelSize + 2 * sc);
         h = std::max(h, scaledStyle.pixelSize + 2 * sc);
     }
-    // Ensure logical height is even so (centerY - e.height * 0.5f) lands on exact .00 pixels
-    // without needing local-space std::round() (which causes sawtooth jitter when parent moves).
-    int hStep = 2 * sc;
-    h = ((h + hStep - 1) / hStep) * hStep;
+    // Round texture dimensions to exact multiples of renderScale_ so logical (entry.width * sc)
+    // ALWAYS equals physical texture dimensions (bit-exact 1:1 texel mapping at any HiDPI scale).
+    // Keep logical height (and icon width) even so centered draws (cx - w*0.5, cy - h*0.5)
+    // land on exact integer pixels at rest with zero half-pixel jump when animations settle.
+    int logicalW = (w + sc - 1) / sc;
+    int logicalH = (h + sc - 1) / sc;
+    if (style.family == Theme::instance().iconFamily && (logicalW & 1)) ++logicalW;
+    if (logicalH & 1) ++logicalH;
+    w = logicalW * sc;
+    h = logicalH * sc;
 
     cairo_surface_t* surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
     cairo_t* cr = cairo_create(surf);
@@ -224,8 +232,8 @@ const TextTextureEntry& TextRenderer::getOrRender(const std::string& text, const
     cairo_destroy(cr);
 
     entry.texId = uploadCairoSurface(surf);
-    entry.width = (w + sc - 1) / sc;
-    entry.height = (h + sc - 1) / sc;
+    entry.width = logicalW;
+    entry.height = logicalH;
     cairo_surface_destroy(surf);
 
     auto [ins, _] = cache_.emplace(std::move(key), entry);
@@ -249,7 +257,7 @@ void TextRenderer::drawText(GlRenderer& gl, const std::string& text, float x, fl
     const auto& e = getOrRender(text, style);
     if (!e.texId) return;
     gl.drawTexture(e.texId, x, y,
-                   static_cast<float>(e.width), static_cast<float>(e.height), color);
+                   static_cast<float>(e.width), static_cast<float>(e.height), color, 0.0f, true, true);
 }
 
 void TextRenderer::drawTextCentered(GlRenderer& gl, const std::string& text, float centerX, float centerY,
@@ -258,7 +266,7 @@ void TextRenderer::drawTextCentered(GlRenderer& gl, const std::string& text, flo
     const auto& e = getOrRender(text, style);
     if (!e.texId) return;
     gl.drawTexture(e.texId, centerX - e.width * 0.5f, centerY - e.height * 0.5f,
-                   static_cast<float>(e.width), static_cast<float>(e.height), color);
+                   static_cast<float>(e.width), static_cast<float>(e.height), color, 0.0f, true, true);
 }
 
 void TextRenderer::drawTextVCentered(GlRenderer& gl, const std::string& text, float leftX, float centerY,
@@ -267,7 +275,7 @@ void TextRenderer::drawTextVCentered(GlRenderer& gl, const std::string& text, fl
     const auto& e = getOrRender(text, style);
     if (!e.texId) return;
     gl.drawTexture(e.texId, leftX, centerY - e.height * 0.5f,
-                   static_cast<float>(e.width), static_cast<float>(e.height), color);
+                   static_cast<float>(e.width), static_cast<float>(e.height), color, 0.0f, true, true);
 }
 
 void TextRenderer::drawTextRightVCentered(GlRenderer& gl, const std::string& text, float rightX, float centerY,
@@ -276,7 +284,7 @@ void TextRenderer::drawTextRightVCentered(GlRenderer& gl, const std::string& tex
     const auto& e = getOrRender(text, style);
     if (!e.texId) return;
     gl.drawTexture(e.texId, rightX - static_cast<float>(e.width), centerY - e.height * 0.5f,
-                   static_cast<float>(e.width), static_cast<float>(e.height), color);
+                   static_cast<float>(e.width), static_cast<float>(e.height), color, 0.0f, true, true);
 }
 
 void TextRenderer::drawIcon(GlRenderer& gl, const std::string& iconName, float centerX, float centerY,

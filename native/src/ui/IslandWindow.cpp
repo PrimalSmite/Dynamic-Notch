@@ -26,6 +26,7 @@ static const char* defaultIconForPanel(const std::string& key) {
         {"notes", "edit_note"},
         {"settings", "settings"},
         {"power", "power_settings_new"},
+        {"calendar", "calendar_month"},
         {"weather", "cloud"},
         {"media", "music_note"},
     };
@@ -43,7 +44,7 @@ void IslandWindow::rebuildDockButtons() {
     static const std::vector<std::string> kKnownPanels = {
         "launcher", "notifications", "mixer", "sysmon", "recorder",
         "timer", "wallpaper", "clipboard", "notes", "settings", "power",
-        "weather", "media"
+        "calendar", "weather", "media"
     };
 
     panelOrder_.clear();
@@ -149,6 +150,10 @@ void IslandWindow::openPanel(const std::string& name) {
         }
     }
 
+    if (!loadedPanel_.empty() && loadedPanel_ != name) {
+        panels_.onPanelClosed(loadedPanel_);
+    }
+
     panel_ = name;
     loadedPanel_ = name;
     expanded_ = false;
@@ -166,7 +171,10 @@ void IslandWindow::openPanel(const std::string& name) {
 void IslandWindow::backToDashboard() {
     osd_.clear();
     osdTimerMs_ = 0.0;
-    panel_.clear();
+    if (!panel_.empty()) {
+        panels_.onPanelClosed(panel_);
+        panel_.clear();
+    }
     expanded_ = true;
     unloadTimerMs_ = 280.0;
 }
@@ -177,6 +185,7 @@ void IslandWindow::collapse() {
     collapseTimerMs_ = 0.0;
     expanded_ = false;
     if (!panel_.empty()) {
+        panels_.onPanelClosed(panel_);
         panel_.clear();
         unloadTimerMs_ = 280.0;
     }
@@ -348,8 +357,9 @@ void IslandWindow::computeLayoutTargets(TextRenderer& tr) {
         float pw = 0.0f, ph = 0.0f;
         panels_.getPanelDimensions(loadedPanel_, pw, ph);
         activePanelInnerW_ = evenCeil(pw);
-        activePanelW_ = evenCeil(pw + T.pad() * 2.0f);
-        activePanelH_ = evenCeil(ph + T.pad() * 2.0f);
+        activePanelInnerH_ = evenCeil(ph);
+        activePanelW_ = evenCeil(activePanelInnerW_ + T.pad() * 2.0f);
+        activePanelH_ = evenCeil(activePanelInnerH_ + T.pad() * 2.0f);
     }
 }
 
@@ -674,12 +684,38 @@ bool IslandWindow::update(TextRenderer& tr, double dtMs) {
     return anim;
 }
 
+bool IslandWindow::isAnyGeomAnimating() const {
+    if (bw_.isRunning() || bh_.isRunning() || cw_.isRunning() || ch_.isRunning() ||
+        notchY_.isRunning() || volNudgeX_.isRunning() || p_.isRunning() ||
+        homeScale_.isRunning() || topRowScale_.isRunning() ||
+        panelMorph_.isGeomAnimating() || panelAppearScale_.isRunning() || panelSlideX_.isRunning() ||
+        osdMorph_.isGeomAnimating() || trackInX_.isRunning() || trackOutX_.isRunning() ||
+        dndIconPop_.isRunning() || micIconPop_.isRunning() || osdIconPop_.isRunning() ||
+        trackArtScale_.isRunning() || leftWingScale_.isRunning() || rightWingScale_.isRunning() ||
+        mediaArtScale_.isRunning() || clkPillScale_.isRunning() || wthPillScale_.isRunning() ||
+        medPillScale_.isRunning() || notifPillScale_.isRunning() || kbPillScale_.isRunning() ||
+        mainClock_.isAnimating()) {
+        return true;
+    }
+    for (const auto& b : dockButtons_) {
+        if (b.isGeomAnimating()) return true;
+    }
+    if (!loadedPanel_.empty() && panels_.isGeometryAnimating(loadedPanel_)) {
+        return true;
+    }
+    return false;
+}
+
 void IslandWindow::render(GlRenderer& gl, TextRenderer& tr, IconCache& icons, int screenW, int screenH) {
     lastScreenW_ = screenW;
     lastScreenH_ = screenH;
 
     float op = notchOpacity_.valuef();
     if (op <= 0.002f) return;
+
+    // Disable 1:1 integer pixel snapping while any geometric spring/tween is in flight
+    // so glyphs and icons glide subpixel-smoothly in lockstep with their containers.
+    gl.setPixelSnap(!isAnyGeomAnimating());
 
     const auto& T = Theme::instance();
     const auto& hub = ServiceHub::instance();
@@ -980,7 +1016,7 @@ void IslandWindow::renderHomeView(GlRenderer& gl, TextRenderer& tr, IconCache& i
     }
 }
 
-void IslandWindow::renderPanelView(GlRenderer& gl, TextRenderer& tr, IconCache& icons, float bw, float bh) {
+void IslandWindow::renderPanelView(GlRenderer& gl, TextRenderer& tr, IconCache& icons, float bw, float /*bh*/) {
     const auto& T = Theme::instance();
     float pad = static_cast<float>(T.pad());
     float op = panelMorph_.opacity() * panelAppearOpacity_.valuef();
@@ -988,9 +1024,14 @@ void IslandWindow::renderPanelView(GlRenderer& gl, TextRenderer& tr, IconCache& 
     float oy = panelMorph_.offsetY();
     float sx = panelSlideX_.valuef();
 
+    // Keep panel layout locked to its stable target inner dimensions (centered inside animated bw)
+    // so child controls never reflow or jitter while the notch width/height spring overshoots.
+    float panelW = std::max(10.0f, activePanelInnerW_);
+    float panelH = std::max(10.0f, activePanelInnerH_);
+    float panelX = (bw - panelW) * 0.5f;
+
     gl.pushTransform(sx, oy, sc, sc, bw * 0.5f, 0.0f, op);
-    panels_.draw(gl, tr, icons, loadedPanel_, pad, pad,
-                 std::max(10.0f, bw - pad * 2.0f), std::max(10.0f, bh - pad * 2.0f));
+    panels_.draw(gl, tr, icons, loadedPanel_, panelX, pad, panelW, panelH);
     gl.popTransform();
 }
 
@@ -1039,7 +1080,10 @@ void IslandWindow::onPointerMove(float sx, float sy) {
                        : osdBtn3Hit_.contains(lx, ly) ? 3 : 0;
     } else if (m == "panel" && !loadedPanel_.empty()) {
         float pad = static_cast<float>(T.pad());
-        panels_.onPointerMove(loadedPanel_, lx - pad, ly - pad, bw - pad * 2.0f, bh - pad * 2.0f);
+        float panelW = std::max(10.0f, activePanelInnerW_);
+        float panelH = std::max(10.0f, activePanelInnerH_);
+        float panelX = (bw - panelW) * 0.5f;
+        panels_.onPointerMove(loadedPanel_, lx - panelX, ly - pad, panelW, panelH);
     }
 }
 
@@ -1072,7 +1116,6 @@ void IslandWindow::onPointerButton(float sx, float sy, int button, bool pressed)
     const auto& T = Theme::instance();
     auto& hub = ServiceHub::instance();
     float bw = bw_.valuef();
-    float bh = bh_.valuef();
     float fillet = static_cast<float>(T.notchFillet());
     float notchX = (static_cast<float>(lastScreenW_) - (bw + 2.0f * fillet)) * 0.5f;
     float lx = sx - (notchX + fillet);
@@ -1085,8 +1128,11 @@ void IslandWindow::onPointerButton(float sx, float sy, int button, bool pressed)
             return;
         }
         float pad = static_cast<float>(T.pad());
-        panels_.onPointerButton(loadedPanel_, lx - pad, ly - pad,
-                                bw - pad * 2.0f, bh - pad * 2.0f, button, pressed);
+        float panelW = std::max(10.0f, activePanelInnerW_);
+        float panelH = std::max(10.0f, activePanelInnerH_);
+        float panelX = (bw - panelW) * 0.5f;
+        panels_.onPointerButton(loadedPanel_, lx - panelX, ly - pad,
+                                panelW, panelH, button, pressed);
         return;
     }
 
@@ -1124,7 +1170,11 @@ void IslandWindow::onPointerButton(float sx, float sy, int button, bool pressed)
                     }
                 }
             }
-            if (clkPillHit_.contains(lx, ly)) { clkPressed_ = true; toggle(); return; }
+            if (clkPillHit_.contains(lx, ly)) {
+                clkPressed_ = true;
+                openPanel("calendar");
+                return;
+            }
             toggle();
         } else if (pressed && button == BTN_RIGHT) {
             if (m == "dashboard") {
@@ -1204,7 +1254,7 @@ void IslandWindow::onPointerAxis(float sx, float sy, float deltaY) {
     (void)sy;
 }
 
-void IslandWindow::onKeyPress(uint32_t keysym, uint32_t /*modifiers*/, const std::string& utf8) {
+void IslandWindow::onKeyPress(uint32_t keysym, uint32_t modifiers, const std::string& utf8) {
     if (keysym == XKB_KEY_Escape) {
         collapse();
         return;
@@ -1212,7 +1262,7 @@ void IslandWindow::onKeyPress(uint32_t keysym, uint32_t /*modifiers*/, const std
 
     std::string m = mode();
     if (m == "panel" && !loadedPanel_.empty()) {
-        if (panels_.onKeyPress(loadedPanel_, keysym, utf8)) return;
+        if (panels_.onKeyPress(loadedPanel_, keysym, modifiers, utf8)) return;
         if (keysym == XKB_KEY_BackSpace && !panels_.wantsTextInput(loadedPanel_)) {
             backToDashboard();
             return;

@@ -173,8 +173,8 @@ public:
         : hiddenScale_(hiddenScale),
           hiddenY_(hiddenY),
           opacity_(0.0),
-          scale_(hiddenScale, 0.01),
-          offsetY_(hiddenY, 0.05) {}
+          scale_(hiddenScale, 0.0005),
+          offsetY_(hiddenY, 0.02) {}
 
     void setHiddenParams(double hiddenScale, double hiddenY) {
         hiddenScale_ = hiddenScale;
@@ -219,6 +219,9 @@ public:
     }
     bool isAnimating() const {
         return opacity_.isRunning() || scale_.isRunning() || offsetY_.isRunning();
+    }
+    bool isGeomAnimating() const {
+        return scale_.isRunning() || offsetY_.isRunning();
     }
 
 private:

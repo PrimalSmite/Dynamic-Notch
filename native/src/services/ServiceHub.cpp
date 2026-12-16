@@ -104,11 +104,14 @@ void ServiceHub::init(EventLoop& loop) {
     lastCpuProfileIcon = cpuProfile.profileIcon();
     lastCpuProfileTier = cpuProfile.profileTier();
 
-    // Clipboard watcher (wl-paste --watch)
+    // Clipboard watcher (wl-paste --watch) + async cliphist history
     clipboard.onCopied = [this]() {
         if (Theme::instance().liveClipboardPulse && onShowOsd) {
             onShowOsd("clipboard", 0);
         }
+    };
+    clipboard.onEntriesChanged = [this]() {
+        if (onStateChanged) onStateChanged();
     };
     clipboard.init(loop);
 

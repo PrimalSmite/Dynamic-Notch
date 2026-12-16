@@ -42,11 +42,38 @@ void PanelManager::onPanelOpened(const std::string& panelName) {
         ServiceHub::instance().media.refreshPositionFromBus();
     } else if (panelName == "weather") {
         weatherCityHovered_ = false;
+    } else {
+        p0OnOpened(panelName);
     }
 }
 
+void PanelManager::onPanelClosed(const std::string& panelName) {
+    draggingMaster_ = false;
+    draggingMic_ = false;
+    draggingStreamIdx_ = -1;
+    p0OnClosed(panelName);
+}
+
 bool PanelManager::wantsTextInput(const std::string& panelName) const {
-    return panelName == "launcher";
+    return panelName == "launcher" || panelName == "clipboard";
+}
+
+bool PanelManager::isGeometryAnimating(const std::string& panelName) const {
+    if (panelName == "notifications") {
+        return notifDndScale_.isRunning() || notifClearScale_.isRunning();
+    }
+    if (panelName == "mixer") {
+        return mixerMuteScale_.isRunning() || mixerMicMuteScale_.isRunning();
+    }
+    if (panelName == "media") {
+        return mediaStarScale_.isRunning() || mediaPrevScale_.isRunning() ||
+               mediaPlayScale_.isRunning() || mediaNextScale_.isRunning() ||
+               mediaSinkScale_.isRunning();
+    }
+    if (panelName == "weather") {
+        return weatherCityScale_.isRunning();
+    }
+    return p0IsGeometryAnimating(panelName);
 }
 
 void PanelManager::getPanelDimensions(const std::string& panelName, float& outImplicitW, float& outImplicitH) const {
@@ -112,6 +139,10 @@ void PanelManager::getPanelDimensions(const std::string& panelName, float& outIm
         return;
     }
 
+    if (p0GetDimensions(panelName, outImplicitW, outImplicitH)) {
+        return;
+    }
+
     outImplicitW = T.pxf(340);
     outImplicitH = T.pxf(120);
 }
@@ -173,6 +204,8 @@ bool PanelManager::update(const std::string& panelName, double dtMs) {
     } else if (panelName == "weather") {
         weatherCityScale_.setTarget(weatherCityHovered_ ? 1.03 : 1.0);
         anim |= weatherCityScale_.update(dtMs);
+    } else {
+        anim |= p0Update(panelName, dtMs);
     }
 
     return anim;
@@ -191,6 +224,14 @@ void PanelManager::draw(GlRenderer& gl, TextRenderer& tr, IconCache& icons,
         drawMedia(gl, tr, icons, w, h);
     } else if (panelName == "weather") {
         drawWeather(gl, tr, w, h);
+    } else if (panelName == "calendar") {
+        drawCalendar(gl, tr, w, h);
+    } else if (panelName == "power") {
+        drawPower(gl, tr, w, h);
+    } else if (panelName == "timer") {
+        drawTimer(gl, tr, w, h);
+    } else if (panelName == "clipboard") {
+        drawClipboard(gl, tr, icons, w, h);
     } else {
         drawPlaceholder(gl, tr, panelName, w, h);
     }
@@ -946,7 +987,7 @@ void PanelManager::drawPlaceholder(GlRenderer& gl, TextRenderer& tr, const std::
 
 // ───────────────────────── Input Handling ─────────────────────────
 
-bool PanelManager::onPointerMove(const std::string& panelName, float lx, float ly, float w, float /*h*/) {
+bool PanelManager::onPointerMove(const std::string& panelName, float lx, float ly, float w, float h) {
     const auto& T = Theme::instance();
     auto& hub = ServiceHub::instance();
 
@@ -1037,14 +1078,19 @@ bool PanelManager::onPointerMove(const std::string& panelName, float lx, float l
         return changed;
     }
 
-    return false;
+    return p0PointerMove(panelName, lx, ly, w, h);
 }
 
-bool PanelManager::onPointerButton(const std::string& panelName, float lx, float ly, float /*w*/, float /*h*/,
+bool PanelManager::onPointerButton(const std::string& panelName, float lx, float ly, float w, float h,
                                    int button, bool pressed) {
     if (button != BTN_LEFT) return false;
     const auto& T = Theme::instance();
     auto& hub = ServiceHub::instance();
+
+    if (panelName == "calendar" || panelName == "power" ||
+        panelName == "timer" || panelName == "clipboard") {
+        return p0PointerButton(panelName, lx, ly, w, h, button, pressed);
+    }
 
     if (!pressed) {
         draggingMaster_ = false;
@@ -1215,11 +1261,17 @@ bool PanelManager::onWheel(const std::string& panelName, float deltaY) {
         ServiceHub::instance().audio.stepVolume(deltaY > 0.0f ? 0.03 : -0.03);
         return true;
     }
-    return false;
+    return p0Wheel(panelName, deltaY);
 }
 
-bool PanelManager::onKeyPress(const std::string& panelName, uint32_t keysym, const std::string& utf8) {
+bool PanelManager::onKeyPress(const std::string& panelName, uint32_t keysym, uint32_t modifiers,
+                              const std::string& utf8) {
     auto& hub = ServiceHub::instance();
+
+    if (panelName == "calendar" || panelName == "power" ||
+        panelName == "timer" || panelName == "clipboard") {
+        return p0KeyPress(panelName, keysym, modifiers, utf8);
+    }
 
     if (panelName == "notifications") {
         if (keysym == XKB_KEY_d || keysym == XKB_KEY_D || utf8 == "d" || utf8 == "в") {

@@ -62,10 +62,15 @@ public:
                          float radius, const Color& fillColor,
                          float borderWidth = 0.0f, const Color& borderColor = Color(0, 0, 0, 0));
 
+    // 2b. Anti-aliased upward isosceles triangle (for TimerPanel ruler pointer)
+    void drawUpTriangle(float cx, float topY, float halfW, float h, const Color& fillColor);
+
     // 3. Textured quad (for PangoCairo text/icons and Cairo canvas surfaces)
-    //    with optional rounded corner clipping mask
+    //    with optional rounded corner clipping mask, 1:1 screen-space pixel snapping,
+    //    and light-on-dark gamma-corrected glyph coverage (`isGlyph = true`).
     void drawTexture(GLuint texId, float x, float y, float w, float h,
-                     const Color& tint = Color(1, 1, 1, 1), float cornerRadius = 0.0f);
+                     const Color& tint = Color(1, 1, 1, 1), float cornerRadius = 0.0f,
+                     bool snap1to1 = false, bool isGlyph = false);
 
     // 4. Offscreen FBO + 2-pass separable Gaussian blur for MorphView transitions
     bool beginMorphLayer(int width, int height);
@@ -87,6 +92,8 @@ private:
 
     GLuint vao_ = 0;
     GLuint vbo_ = 0;
+    GLuint nearestSampler_ = 0;
+    GLuint linearSampler_ = 0;
 
     GLuint notchProg_ = 0;
     GLuint rectProg_ = 0;

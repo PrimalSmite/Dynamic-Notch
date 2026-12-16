@@ -67,6 +67,7 @@ add_executable(dynamic-notch
     src/services/ServiceHub.cpp
     src/ui/Components.cpp
     src/ui/Panels.cpp
+    src/ui/PanelsP0.cpp
     src/ui/IslandWindow.cpp
     src/ui/IslandLiveWings.cpp
     src/ui/IslandOsdView.cpp

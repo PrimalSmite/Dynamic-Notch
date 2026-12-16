@@ -95,6 +95,9 @@ static const std::vector<SettingDesc>& settingDescriptors() {
         {"monoFamily", SettingKind::String, &t.monoFamily},
         {"iconFamily", SettingKind::String, &t.iconFamily},
         {"fontHintStyle", SettingKind::String, &t.fontHintStyle},
+        {"textPixelSnap", SettingKind::Bool, &t.textPixelSnap},
+        {"textGamma", SettingKind::Float, &t.textGamma, 0.8, 2.5},
+        {"textSupersample", SettingKind::Int, &t.textSupersample, 1, 2},
         {"accentColor", SettingKind::Color, &t.accentColor},
 
         {"showSeconds", SettingKind::Bool, &t.showSeconds},

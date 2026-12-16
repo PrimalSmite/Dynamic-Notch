@@ -68,6 +68,9 @@ struct Theme {
     std::string iconFamily = "Material Symbols Rounded";
     std::string glyphFamily = "Hack Nerd Font Propo";
     std::string fontHintStyle = "slight"; // "none" | "slight" | "medium" | "full"
+    bool textPixelSnap = true;
+    float textGamma = 1.55f;
+    int textSupersample = 2; // 1 = 1x + nearest snap, 2 = 2x SSAA + smooth linear (zero motion blur & jitter) // light-on-dark sRGB glyph coverage gamma (matches Qt6/Skia crispness)
 
     bool showSeconds = false;
     std::string compactWidget = "weather"; // "weather" | "cpu" | "net" | "none"

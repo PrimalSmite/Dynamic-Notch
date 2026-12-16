@@ -8,6 +8,7 @@
 #include "../render/TextRenderer.hpp"
 #include "../services/Calculator.hpp"
 #include "Components.hpp"
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -21,9 +22,11 @@ public:
     ~PanelManager() = default;
 
     void onPanelOpened(const std::string& panelName);
+    void onPanelClosed(const std::string& panelName);
     void getPanelDimensions(const std::string& panelName, float& outImplicitW, float& outImplicitH) const;
 
     bool wantsTextInput(const std::string& panelName) const;
+    bool isGeometryAnimating(const std::string& panelName) const;
 
     bool update(const std::string& panelName, double dtMs);
     void draw(GlRenderer& gl, TextRenderer& tr, IconCache& icons,
@@ -33,17 +36,43 @@ public:
     bool onPointerMove(const std::string& panelName, float lx, float ly, float w, float h);
     bool onPointerButton(const std::string& panelName, float lx, float ly, float w, float h, int button, bool pressed);
     bool onWheel(const std::string& panelName, float deltaY);
-    bool onKeyPress(const std::string& panelName, uint32_t keysym, const std::string& utf8);
+    bool onKeyPress(const std::string& panelName, uint32_t keysym, uint32_t modifiers, const std::string& utf8);
 
     std::function<void()> onRequestCollapse;
 
 private:
+    // Existing panels (Panels.cpp)
     void drawLauncher(GlRenderer& gl, TextRenderer& tr, IconCache& icons, float w, float h);
     void drawNotifications(GlRenderer& gl, TextRenderer& tr, IconCache& icons, float w, float h);
     void drawMixer(GlRenderer& gl, TextRenderer& tr, IconCache& icons, float w, float h);
     void drawMedia(GlRenderer& gl, TextRenderer& tr, IconCache& icons, float w, float h);
     void drawWeather(GlRenderer& gl, TextRenderer& tr, float w, float h);
     void drawPlaceholder(GlRenderer& gl, TextRenderer& tr, const std::string& panelName, float w, float h);
+
+    // P0 panels (PanelsP0.cpp): Calendar, Power, Timer, Clipboard
+    void p0OnOpened(const std::string& panelName);
+    void p0OnClosed(const std::string& panelName);
+    bool p0GetDimensions(const std::string& panelName, float& outW, float& outH) const;
+    bool p0Update(const std::string& panelName, double dtMs);
+    bool p0IsGeometryAnimating(const std::string& panelName) const;
+    void drawCalendar(GlRenderer& gl, TextRenderer& tr, float w, float h);
+    void drawPower(GlRenderer& gl, TextRenderer& tr, float w, float h);
+    void drawTimer(GlRenderer& gl, TextRenderer& tr, float w, float h);
+    void drawClipboard(GlRenderer& gl, TextRenderer& tr, IconCache& icons, float w, float h);
+    bool p0PointerMove(const std::string& panelName, float lx, float ly, float w, float h);
+    bool p0PointerButton(const std::string& panelName, float lx, float ly, float w, float h, int button, bool pressed);
+    bool p0Wheel(const std::string& panelName, float deltaY);
+    bool p0KeyPress(const std::string& panelName, uint32_t keysym, uint32_t modifiers, const std::string& utf8);
+
+    // Helpers for Calendar / Power / Timer / Clipboard
+    void calResetToday();
+    void calShiftMonth(int delta);
+    void powerTrigger(int idx);
+    void timerEnsureMode();
+    void timerToggle();
+    void timerReset();
+    void clipMoveSelection(int delta);
+    void clipEnsureSelectedVisible(float listH);
 
     // Shared caret
     CaretWidget caret_;
@@ -111,6 +140,78 @@ private:
     bool weatherCityHovered_ = false;
     SpringValue weatherCityScale_{1.0, 0.0005};
     Rect weatherCityBtn_;
+
+    // ── Calendar state (CalendarPanel.qml) ──
+    int calYear_ = 2026;
+    int calMonth_ = 0; // 0..11
+    int calHoveredCell_ = -1;
+    bool calPrevHovered_ = false;
+    bool calNextHovered_ = false;
+    bool calTitleHovered_ = false;
+    SpringValue calPrevScale_{1.0, 0.0005};
+    SpringValue calNextScale_{1.0, 0.0005};
+    Rect calPrevBtn_;
+    Rect calNextBtn_;
+    Rect calTitleHit_;
+    std::array<Rect, 42> calCellHits_{};
+    std::array<int, 42> calCellMonthShift_{}; // -1 prev, 0 cur, +1 next
+
+    // ── Power state (PowerPanel.qml) ──
+    int powerArmedIdx_ = -1;
+    double powerDisarmMs_ = 0.0;
+    int powerHoveredIdx_ = -1;
+    int powerPressedIdx_ = -1;
+    std::array<SpringValue, 5> powerScales_{
+        SpringValue(1.0, 0.0005), SpringValue(1.0, 0.0005), SpringValue(1.0, 0.0005),
+        SpringValue(1.0, 0.0005), SpringValue(1.0, 0.0005)
+    };
+    std::array<ColorTween, 5> powerBgColors_{
+        ColorTween(Color::hex(0x131818)), ColorTween(Color::hex(0x131818)), ColorTween(Color::hex(0x131818)),
+        ColorTween(Color::hex(0x131818)), ColorTween(Color::hex(0x131818))
+    };
+    std::array<Rect, 5> powerBtnHits_{};
+
+    // ── Timer state (TimerPanel.qml) ──
+    SpringValue timerDisplayMin_{15.0, 0.002};
+    TweenValue timerRunningMix_{0.0};
+    bool timerLastRunning_ = false;
+    SpringValue timerStartScale_{1.0, 0.0005};
+    SpringValue timerCancelScale_{1.0, 0.0005};
+    SpringValue timerPauseScale_{1.0, 0.0005};
+    bool timerStartHovered_ = false;
+    bool timerStartPressed_ = false;
+    bool timerCancelHovered_ = false;
+    bool timerCancelPressed_ = false;
+    bool timerPauseHovered_ = false;
+    bool timerPausePressed_ = false;
+    bool timerScrubbing_ = false;
+    bool timerDragged_ = false;
+    float timerDragStartX_ = 0.0f;
+    int timerDragStartMin_ = 15;
+    Rect timerRulerHit_;
+    Rect timerStartHit_;
+    Rect timerCancelHit_;
+    Rect timerPauseHit_;
+    Rect timerReadoutHit_;
+
+    // ── Clipboard state (ClipboardPanel.qml) ──
+    std::string clipQuery_;
+    int clipSelected_ = 0;
+    float clipScrollPx_ = 0.0f;
+    float clipPointerX_ = -1.0f;
+    float clipPointerY_ = -1.0f;
+    bool clipPointerActive_ = true;
+    bool clipClearHovered_ = false;
+    int clipDelHoveredIdx_ = -1;
+    Rect clipClearBtn_;
+    Rect clipListHit_;
+    struct ClipRowHit {
+        std::string id;
+        int index = 0;
+        Rect rowRect;
+        Rect delRect;
+    };
+    std::vector<ClipRowHit> clipRowHits_;
 };
 
 } // namespace dn

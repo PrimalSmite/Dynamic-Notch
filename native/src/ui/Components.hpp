@@ -33,11 +33,18 @@ public:
         TweenValue oldScale{1.0};
         SpringValue newY{0.0, 0.02};
         TweenValue newOpacity{1.0};
-        SpringValue newScale{1.0, 0.02};
+        SpringValue newScale{1.0, 0.0005};
     };
 
     void setTimeString(const std::string& str, int slotHeight, bool animated = true);
     bool update(double dtMs);
+    bool isAnimating() const {
+        for (const auto& s : slots_) {
+            if (s.oldY.isRunning() || s.oldScale.isRunning() ||
+                s.newY.isRunning() || s.newScale.isRunning()) return true;
+        }
+        return false;
+    }
 
     void measure(TextRenderer& tr, int fontSize, FontWeight weight, float& outW, float& outH);
     void draw(GlRenderer& gl, TextRenderer& tr, float x, float centerY,
@@ -104,6 +111,9 @@ public:
     void syncTargets();
     bool update(double dtMs);
     void draw(GlRenderer& gl, TextRenderer& tr, float x, float centerY);
+    bool isGeomAnimating() const {
+        return scale.isRunning() || iconScale.isRunning() || indicatorW.isRunning();
+    }
 };
 
 // Matches components/Bar.qml:

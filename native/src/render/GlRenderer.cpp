@@ -148,6 +148,17 @@ float sdRoundedBox(vec2 p, vec2 b, float r) {
     return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
 }
 
+float sdIsoscelesUp(vec2 p, vec2 q) {
+    p.x = abs(p.x);
+    p.y += q.y * 0.5;
+    vec2 a = p - q * clamp(dot(p, q) / dot(q, q), 0.0, 1.0);
+    vec2 b = p - q * vec2(clamp(p.x / q.x, 0.0, 1.0), 1.0);
+    float s = -sign(q.y);
+    vec2 d = min(vec2(dot(a, a), s * (p.x * q.y - p.y * q.x)),
+                 vec2(dot(b, b), s * (p.y - q.y)));
+    return -sqrt(d.x) * sign(d.y);
+}
+
 float evalClipMask(vec2 sp) {
     vec2 halfC = uClipRect.zw * 0.5;
     vec2 cp = sp - (uClipRect.xy + halfC);
@@ -163,8 +174,13 @@ void main() {
 
     vec2 halfSize = uRect.zw * 0.5;
     vec2 p = (vUV - 0.5) * uRect.zw;
-    float r = min(uRadius, min(halfSize.x, halfSize.y));
-    float d = sdRoundedBox(p, halfSize, r);
+    float d;
+    if (uRadius < -0.5) {
+        d = sdIsoscelesUp(p, vec2(halfSize.x, uRect.w));
+    } else {
+        float r = min(uRadius, min(halfSize.x, halfSize.y));
+        d = sdRoundedBox(p, halfSize, r);
+    }
 
     float outerMask = smoothstep(0.65, -0.65, d);
     if (outerMask <= 0.001) discard;
@@ -192,6 +208,7 @@ uniform vec4 uRect;
 uniform float uCornerRadius;
 uniform vec4 uTint;
 uniform int uFlipY;
+uniform float uGlyphGamma;
 uniform vec4 uClipRect;
 uniform float uClipBotRad;
 out vec4 fragColor;
@@ -222,6 +239,13 @@ void main() {
 
     vec2 uv = (uFlipY != 0) ? vec2(vUV.x, 1.0 - vUV.y) : vUV;
     vec4 texel = texture(uTex, uv); // premultiplied RGBA
+    if (uGlyphGamma > 1.001 || uGlyphGamma < 0.999) {
+        float cov = pow(clamp(texel.a, 0.0, 1.0), 1.0 / uGlyphGamma);
+        float finalA = cov * uTint.a * mask * clipA;
+        if (finalA <= 0.001) discard;
+        fragColor = vec4(uTint.rgb * finalA, finalA);
+        return;
+    }
     float mult = uTint.a * mask * clipA;
     vec4 outCol = vec4(texel.rgb * uTint.rgb * mult, texel.a * mult);
     if (outCol.a <= 0.001) discard;
@@ -269,6 +293,8 @@ void main() {
 GlRenderer::~GlRenderer() {
     if (vao_) glDeleteVertexArrays(1, &vao_);
     if (vbo_) glDeleteBuffers(1, &vbo_);
+    if (nearestSampler_) glDeleteSamplers(1, &nearestSampler_);
+    if (linearSampler_) glDeleteSamplers(1, &linearSampler_);
     if (notchProg_) glDeleteProgram(notchProg_);
     if (rectProg_) glDeleteProgram(rectProg_);
     if (texProg_) glDeleteProgram(texProg_);
@@ -302,6 +328,20 @@ bool GlRenderer::init() {
     glEnableVertexAttribArray(0);
     glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(float), nullptr);
     glBindVertexArray(0);
+
+    // GLES 3.0 sampler objects: exact GL_NEAREST for 1:1 screen-snapped text/icons,
+    // GL_LINEAR for scaled/animated transforms and raster images.
+    glGenSamplers(1, &nearestSampler_);
+    glSamplerParameteri(nearestSampler_, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glSamplerParameteri(nearestSampler_, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glSamplerParameteri(nearestSampler_, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glSamplerParameteri(nearestSampler_, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
+    glGenSamplers(1, &linearSampler_);
+    glSamplerParameteri(linearSampler_, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glSamplerParameteri(linearSampler_, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glSamplerParameteri(linearSampler_, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glSamplerParameteri(linearSampler_, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 
     ensureFboSize(1024, 640);
     return true;
@@ -478,8 +518,13 @@ void GlRenderer::drawRoundedRect(float x, float y, float w, float h,
     glDrawArrays(GL_TRIANGLES, 0, 6);
 }
 
+void GlRenderer::drawUpTriangle(float cx, float topY, float halfW, float h, const Color& fillColor) {
+    if (halfW <= 0.0f || h <= 0.0f) return;
+    drawRoundedRect(cx - halfW, topY, halfW * 2.0f, h, -1.0f, fillColor);
+}
+
 void GlRenderer::drawTexture(GLuint texId, float x, float y, float w, float h,
-                             const Color& tint, float cornerRadius) {
+                             const Color& tint, float cornerRadius, bool snap1to1, bool isGlyph) {
     const Transform2D& tr = transformStack_.back();
     float finalAlpha = tint.a * tr.alpha;
     if (!texId || finalAlpha <= 0.001f || w <= 0.2f || h <= 0.2f) return;
@@ -490,12 +535,29 @@ void GlRenderer::drawTexture(GLuint texId, float x, float y, float w, float h,
     float sh = h * tr.sy;
     float sr = cornerRadius * tr.sx;
 
+    // Screen-space 1:1 pixel snapping:
+    // - When textSupersample >= 2 (2x SSAA), glyph textures already have 2x resolution, so
+    //   GL_LINEAR acts as an exact hardware 2x2 supersampled filter at both rest AND motion —
+    //   zero jitter, zero motion blur, and zero NEAREST/LINEAR popping when animations settle.
+    // - When textSupersample == 1, snap 1:1 textures at rest and yield to GL_LINEAR in flight.
+    float bs = static_cast<float>(std::max(1, bufferScale_));
+    bool useSSAA = isGlyph && (bufferScale_ <= 1) && (Theme::instance().textSupersample >= 2);
+    bool is1to1 = !useSSAA && pixelSnap_ && snap1to1 && Theme::instance().textPixelSnap &&
+                  std::abs(tr.sx - bs) < 0.0005f && std::abs(tr.sy - bs) < 0.0005f;
+    if (is1to1) {
+        sx = std::round(sx);
+        sy = std::round(sy);
+        sw = std::round(sw);
+        sh = std::round(sh);
+    }
+
     const ClipBox& clip = clipStack_.back();
     if (sx + sw < clip.x || sx > clip.x + clip.w || sy + sh < clip.y || sy > clip.y + clip.h) return;
 
     glUseProgram(texProg_);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, texId);
+    glBindSampler(0, is1to1 ? nearestSampler_ : linearSampler_);
     glUniform1i(glGetUniformLocation(texProg_, "uTex"), 0);
     glUniform4f(glGetUniformLocation(texProg_, "uRect"), sx, sy, sw, sh);
     glUniform2f(glGetUniformLocation(texProg_, "uViewport"),
@@ -503,11 +565,13 @@ void GlRenderer::drawTexture(GLuint texId, float x, float y, float w, float h,
     glUniform1f(glGetUniformLocation(texProg_, "uCornerRadius"), sr);
     glUniform4f(glGetUniformLocation(texProg_, "uTint"), tint.r, tint.g, tint.b, finalAlpha);
     glUniform1i(glGetUniformLocation(texProg_, "uFlipY"), 0);
+    glUniform1f(glGetUniformLocation(texProg_, "uGlyphGamma"), isGlyph ? Theme::instance().textGamma : 1.0f);
     glUniform4f(glGetUniformLocation(texProg_, "uClipRect"), clip.x, clip.y, clip.w, clip.h);
     glUniform1f(glGetUniformLocation(texProg_, "uClipBotRad"), clip.bottomRadius);
 
     glBindVertexArray(vao_);
     glDrawArrays(GL_TRIANGLES, 0, 6);
+    glBindSampler(0, 0);
 }
 
 bool GlRenderer::beginMorphLayer(int width, int height) {
