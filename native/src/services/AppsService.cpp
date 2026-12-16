@@ -176,6 +176,17 @@ bool AppsService::isHidden(const std::string& id) const {
     return hiddenSet_.count(normId(id)) > 0;
 }
 
+std::vector<const DesktopApp*> AppsService::hiddenApps() const {
+    std::vector<const DesktopApp*> out;
+    for (const auto& app : rawApps_) {
+        if (isHidden(app.id)) out.push_back(&app);
+    }
+    std::sort(out.begin(), out.end(), [](const DesktopApp* a, const DesktopApp* b) {
+        return toLower(a->name) < toLower(b->name);
+    });
+    return out;
+}
+
 bool AppsService::isPinned(const std::string& id) const {
     return pinSet_.count(normId(id)) > 0;
 }

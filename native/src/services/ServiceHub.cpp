@@ -163,6 +163,18 @@ void ServiceHub::init(EventLoop& loop) {
     };
     spectrum.init(loop);
 
+    // Wallpaper scanner, async thumbnail cache, and applier
+    wallpapers.onChanged = [this]() {
+        if (onStateChanged) onStateChanged();
+    };
+    wallpapers.init(loop);
+
+    // Async $HOME file search for LauncherPanel
+    fileSearch.onChanged = [this]() {
+        if (onStateChanged) onStateChanged();
+    };
+    fileSearch.init(loop);
+
     // PipeWire / PulseAudio service
     audio.onChanged = [this]() {
         if (onStateChanged) onStateChanged();
@@ -286,6 +298,8 @@ void ServiceHub::shutdown() {
     notifs.shutdown();
     media.shutdown();
     dbusConn_.reset();
+    fileSearch.shutdown();
+    wallpapers.shutdown();
     recorder.shutdown();
     spectrum.shutdown();
     timers.shutdown();

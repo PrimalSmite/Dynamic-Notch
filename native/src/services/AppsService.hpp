@@ -28,6 +28,8 @@ public:
     void rescan();
 
     const std::vector<DesktopApp>& allApps() const { return visibleApps_; }
+    std::vector<const DesktopApp*> hiddenApps() const;
+    size_t hiddenCount() const { return hiddenSet_.size(); }
     std::vector<const DesktopApp*> search(const std::string& query, size_t limit = 40) const;
 
     bool isHidden(const std::string& id) const;

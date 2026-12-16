@@ -37,6 +37,8 @@ static const char* defaultIconForPanel(const std::string& key) {
 IslandWindow::IslandWindow() {
     rebuildDockButtons();
     panels_.onRequestCollapse = [this]() { collapse(); };
+    panels_.onRequestBackToDashboard = [this]() { backToDashboard(); };
+    panels_.getMonitorName = [this]() { return monitorName_.empty() ? std::string("screen") : monitorName_; };
 }
 
 void IslandWindow::rebuildDockButtons() {
@@ -550,10 +552,13 @@ bool IslandWindow::update(TextRenderer& tr, double dtMs) {
     trackHoverAlpha_.animateTo(trackHov ? 1.0 : 0.0, T.hoverFadeMs);
 
     if (m == "osd" && lastOsd_ == "rec_countdown") {
+        int tot = std::max(1, hub.recorder.countdownTotal());
         int left = hub.recorder.countdownLeft();
+        double ringTarget = std::clamp(static_cast<double>(left) / static_cast<double>(tot), 0.0, 1.0);
         if (left != lastRecCountdownLeft_) {
             lastRecCountdownLeft_ = left;
             osdIconPop_.restartFrom(1.45, 1.0);
+            recCountdownRing_.setTarget(ringTarget);
         }
     }
 
@@ -660,6 +665,7 @@ bool IslandWindow::update(TextRenderer& tr, double dtMs) {
     anim |= dndIconPop_.update(dtMs);
     anim |= micIconPop_.update(dtMs);
     anim |= osdIconPop_.update(dtMs);
+    anim |= recCountdownRing_.update(dtMs);
     anim |= trackOutX_.update(dtMs);
     anim |= trackOutOp_.update(dtMs);
     anim |= trackInX_.update(dtMs);
@@ -794,8 +800,7 @@ void IslandWindow::renderHomeView(GlRenderer& gl, TextRenderer& tr, IconCache& i
                       medGap + medW +
                       (showNotif ? (T.pxf(8) + notifW) : 0.0f) +
                       T.pxf(10) + kbW + rwGap + rwW;
-    float rowW = (p <= 0.001f || p >= 0.999f) ? evenCeil(exactRowW) : exactRowW;
-    float x = (bw - rowW) * 0.5f;
+    float x = (bw - exactRowW) * 0.5f;
 
     auto wingTint = [&](const std::string& kind) -> Color {
         if (kind == "media") return cachedTrackAccent_;
@@ -849,11 +854,7 @@ void IslandWindow::renderHomeView(GlRenderer& gl, TextRenderer& tr, IconCache& i
             gl.drawRoundedRect(-T.pxf(4), 0, clkW + T.pxf(8), T.pxf(28), T.pxf(9),
                                Theme::surface.mulAlpha(hA));
         }
-        if (p < 0.01f) {
-            mainClock_.draw(gl, tr, 0.0f, T.pxf(14), T.px(14), FontWeight::DemiBold, Theme::text);
-        } else {
-            mainClock_.draw(gl, tr, 0.0f, T.pxf(14), T.px(17), FontWeight::Bold, Theme::text, clkScale);
-        }
+        mainClock_.draw(gl, tr, 0.0f, T.pxf(14), T.px(17), FontWeight::Bold, Theme::text, clkScale);
         if (dA > 0.02f) {
             TextStyle dateSt{T.fontFamily, T.px(10), FontWeight::Bold, false, T.px(1)};
             tr.drawTextVCentered(gl, hub.dateString, clockTextW_ * clkScale + T.pxf(7),

@@ -6,6 +6,7 @@
 #include "ClipboardService.hpp"
 #include "CpuProfileService.hpp"
 #include "DevicesService.hpp"
+#include "FileSearchService.hpp"
 #include "HyprlandService.hpp"
 #include "LiveActivityService.hpp"
 #include "MediaService.hpp"
@@ -16,6 +17,7 @@
 #include "SysInfoService.hpp"
 #include "SysTogglesService.hpp"
 #include "TimersService.hpp"
+#include "WallpapersService.hpp"
 #include "WeatherService.hpp"
 #include <functional>
 #include <memory>
@@ -52,6 +54,8 @@ public:
     TimersService timers;
     RecorderService recorder;
     SpectrumService spectrum;
+    WallpapersService wallpapers;
+    FileSearchService fileSearch;
 
     // Last ILA metadata snapshots
     std::string lastSinkName;

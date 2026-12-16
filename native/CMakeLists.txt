@@ -61,13 +61,16 @@ add_executable(dynamic-notch
     src/services/CpuProfileService.cpp
     src/services/ClipboardService.cpp
     src/services/DevicesService.cpp
+    src/services/FileSearchService.cpp
     src/services/TimersService.cpp
     src/services/RecorderService.cpp
     src/services/SpectrumService.cpp
+    src/services/WallpapersService.cpp
     src/services/ServiceHub.cpp
     src/ui/Components.cpp
     src/ui/Panels.cpp
     src/ui/PanelsP0.cpp
+    src/ui/PanelsP1.cpp
     src/ui/IslandWindow.cpp
     src/ui/IslandLiveWings.cpp
     src/ui/IslandOsdView.cpp

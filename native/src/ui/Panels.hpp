@@ -19,7 +19,7 @@ namespace dn {
 class PanelManager {
 public:
     PanelManager();
-    ~PanelManager() = default;
+    ~PanelManager();
 
     void onPanelOpened(const std::string& panelName);
     void onPanelClosed(const std::string& panelName);
@@ -39,6 +39,8 @@ public:
     bool onKeyPress(const std::string& panelName, uint32_t keysym, uint32_t modifiers, const std::string& utf8);
 
     std::function<void()> onRequestCollapse;
+    std::function<void()> onRequestBackToDashboard;
+    std::function<std::string()> getMonitorName;
 
 private:
     // Existing panels (Panels.cpp)
@@ -64,6 +66,23 @@ private:
     bool p0Wheel(const std::string& panelName, float deltaY);
     bool p0KeyPress(const std::string& panelName, uint32_t keysym, uint32_t modifiers, const std::string& utf8);
 
+    // P1 panels (PanelsP1.cpp): Sysmon, Wallpaper, Recorder
+    void p1OnOpened(const std::string& panelName);
+    void p1OnClosed(const std::string& panelName);
+    bool p1GetDimensions(const std::string& panelName, float& outW, float& outH) const;
+    bool p1Update(const std::string& panelName, double dtMs);
+    bool p1IsGeometryAnimating(const std::string& panelName) const;
+    void drawSysmon(GlRenderer& gl, TextRenderer& tr, float w, float h);
+    void drawWallpaper(GlRenderer& gl, TextRenderer& tr, IconCache& icons, float w, float h);
+    void drawRecorder(GlRenderer& gl, TextRenderer& tr, float w, float h);
+    bool p1PointerMove(const std::string& panelName, float lx, float ly, float w, float h);
+    bool p1PointerButton(const std::string& panelName, float lx, float ly, float w, float h, int button, bool pressed);
+    bool p1Wheel(const std::string& panelName, float deltaY);
+    bool p1KeyPress(const std::string& panelName, uint32_t keysym, uint32_t modifiers, const std::string& utf8);
+    void releaseSysmonSparkTex();
+    void wallSyncSelection();
+    void recToggle();
+
     // Helpers for Calendar / Power / Timer / Clipboard
     void calResetToday();
     void calShiftMonth(int delta);
@@ -82,9 +101,29 @@ private:
     int launcherSelected_ = 0;
     int launcherScroll_ = 0;
     int launcherHovered_ = -1;
+    bool launcherFilesOnly_ = false;
+    bool launcherShowHidden_ = false;
+    bool launcherFilesBtnHovered_ = false;
+    bool launcherHiddenBtnHovered_ = false;
     Rect launcherClearBtn_;
+    Rect launcherFilesBtn_;
+    Rect launcherHiddenBtn_;
+    struct LauncherRowHit {
+        int kind = 0; // 0=app, 1=file, 2=hiddenApp
+        std::string idOrPath;
+        std::string dirPath;
+        bool isDir = false;
+        int index = 0;
+        Rect rowRect;
+        Rect pinOrFolderRect;
+        Rect hideOrUnhideRect;
+    };
+    std::vector<LauncherRowHit> launcherRowHits_;
+    int launcherHoverActionIdx_ = -1; // row index
+    int launcherHoverActionBtn_ = 0;  // 0=none, 1=pin/folder, 2=hide/unhide
     std::string calcJustCopied_;
     double calcCopiedTimerMs_ = 0.0;
+    void syncLauncherFileSearch();
 
     // ── Notifications state (NotificationsPanel.qml) ──
     int notifScroll_ = 0;
@@ -212,6 +251,55 @@ private:
         Rect delRect;
     };
     std::vector<ClipRowHit> clipRowHits_;
+
+    // ── Sysmon state (SysmonPanel.qml) ──
+    GLuint sysSparkTex_ = 0;
+    int sysSparkW_ = 0;
+    int sysSparkH_ = 0;
+    uint64_t sysSparkRev_ = 0;
+    int sysSparkTone_ = -1; // 0=normal, 1=warn, 2=crit
+
+    // ── Wallpaper state (WallpaperPanel.qml) ──
+    std::string wallQuery_;
+    int wallSelected_ = 0;
+    SpringValue wallScrollPos_{0.0, 0.002};
+    bool wallFolderHovered_ = false;
+    int wallPressedIdx_ = -1;
+    Rect wallFolderHit_;
+    struct WallCardHit {
+        int index = 0;
+        std::string path;
+        Rect rect;
+    };
+    std::vector<WallCardHit> wallCardHits_;
+
+    // ── Recorder state (RecorderPanel.qml) ──
+    double recWavePhase_ = 0.0;
+    double recDotPhase_ = 0.0;
+    bool recBackHovered_ = false;
+    bool recVfHovered_ = false;
+    int recTargetHovered_ = -1;   // 0=screen, 1=region
+    int recCdHovered_ = -1;       // 0..3
+    int recQualHovered_ = -1;     // 0..3
+    bool recStartHovered_ = false;
+    bool recStartPressed_ = false;
+    bool recOpenHovered_ = false;
+    int recRecentHovered_ = -1;
+    bool recDraggingMic_ = false;
+    bool recDraggingDesk_ = false;
+    SpringValue recStartScale_{1.0, 0.0005};
+    Rect recBackHit_;
+    Rect recVfHit_;
+    std::array<Rect, 2> recTargetHits_{};
+    std::array<Rect, 4> recCdHits_{};
+    std::array<Rect, 4> recQualHits_{};
+    Rect recStartHit_;
+    Rect recMicToggleHit_;
+    Rect recMicWaveHit_;
+    Rect recDeskToggleHit_;
+    Rect recDeskWaveHit_;
+    Rect recOpenHit_;
+    std::vector<std::pair<std::string, Rect>> recRecentHits_;
 };
 
 } // namespace dn

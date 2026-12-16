@@ -199,6 +199,7 @@ private:
     SpringValue dndIconPop_{1.0, 0.0005};
     SpringValue micIconPop_{1.0, 0.0005};
     SpringValue osdIconPop_{1.0, 0.0005};
+    SpringValue recCountdownRing_{1.0, 0.002};
     double dashWavePhaseMs_ = 0.0;
     double osdAnimPhaseMs_ = 0.0;
     int lastRecCountdownLeft_ = -1;

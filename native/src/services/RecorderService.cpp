@@ -2,6 +2,8 @@
 #include "../core/ProcessUtil.hpp"
 #include "../core/Theme.hpp"
 
+#include <algorithm>
+#include <chrono>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
@@ -25,28 +27,32 @@ void RecorderService::init(EventLoop& loop) {
     available_ = proc::commandExists("gpu-screen-recorder");
 
     // Resolve XDG_VIDEOS_DIR -> fallback ~/Videos/Recordings
+    const char* homeEnv = std::getenv("HOME");
+    std::string home = homeEnv ? homeEnv : "/tmp";
+    while (home.size() > 1 && home.back() == '/') home.pop_back();
+
     const char* xdgVid = std::getenv("XDG_VIDEOS_DIR");
+    std::string vid;
     if (xdgVid && xdgVid[0]) {
-        outDir_ = std::string(xdgVid) + "/Recordings";
-    } else {
-        std::string vid;
-        if (FILE* fp = popen("xdg-user-dir VIDEOS 2>/dev/null", "r")) {
-            char buf[512];
-            if (fgets(buf, sizeof(buf), fp)) {
-                vid = buf;
-                while (!vid.empty() && (vid.back() == '\n' || vid.back() == '\r')) vid.pop_back();
-            }
-            pclose(fp);
+        vid = xdgVid;
+    } else if (FILE* fp = popen("xdg-user-dir VIDEOS 2>/dev/null", "r")) {
+        char buf[512];
+        if (fgets(buf, sizeof(buf), fp)) {
+            vid = buf;
+            while (!vid.empty() && (vid.back() == '\n' || vid.back() == '\r')) vid.pop_back();
         }
-        if (vid.empty()) {
-            const char* home = std::getenv("HOME");
-            vid = std::string(home ? home : "/tmp") + "/Videos";
-        }
-        outDir_ = vid + "/Recordings";
+        pclose(fp);
     }
+    while (vid.size() > 1 && vid.back() == '/') vid.pop_back();
+    if (vid.empty() || vid == home) {
+        vid = home + "/Videos";
+    }
+    outDir_ = vid + "/Recordings";
+    refreshRecent();
 }
 
 void RecorderService::shutdown() {
+    stopSlurp();
     if (loop_) {
         if (countdownTimerId_) { loop_->cancelTimer(countdownTimerId_); countdownTimerId_ = 0; }
         if (elapsedTimerId_) { loop_->cancelTimer(elapsedTimerId_); elapsedTimerId_ = 0; }
@@ -72,10 +78,135 @@ std::string RecorderService::elapsedText() const {
     return buf;
 }
 
+void RecorderService::setTarget(const std::string& t) {
+    if (t != "screen" && t != "region") return;
+    if (recording_ || counting_) return;
+    if (target_ == t) return;
+    target_ = t;
+    if (onChanged) onChanged();
+}
+
+void RecorderService::refreshRecent() {
+    recentFiles_.clear();
+    std::error_code ec;
+    if (!fs::is_directory(outDir_, ec)) return;
+    struct Item {
+        std::string path;
+        fs::file_time_type mtime;
+    };
+    std::vector<Item> items;
+    for (const auto& entry : fs::directory_iterator(outDir_, ec)) {
+        if (!entry.is_regular_file(ec)) continue;
+        std::string ext = entry.path().extension().string();
+        std::transform(ext.begin(), ext.end(), ext.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (ext != ".mp4" && ext != ".mkv" && ext != ".webm") continue;
+        auto mt = entry.last_write_time(ec);
+        if (ec) continue;
+        items.push_back(Item{entry.path().string(), mt});
+    }
+    std::sort(items.begin(), items.end(), [](const Item& a, const Item& b) {
+        return a.mtime > b.mtime;
+    });
+    size_t limit = std::min<size_t>(10, items.size());
+    recentFiles_.reserve(limit);
+    for (size_t i = 0; i < limit; ++i) recentFiles_.push_back(std::move(items[i].path));
+    if (onChanged) onChanged();
+}
+
 void RecorderService::start(const std::string& monitorName) {
     if (recording_ || counting_ || !available_) return;
+    if (target_ == "region") {
+        startSlurp();
+        return;
+    }
     std::string target = monitorName.empty() ? "screen" : monitorName;
     beginCountdown(target);
+}
+
+void RecorderService::startSlurp() {
+    if (!loop_ || !proc::commandExists("slurp")) return;
+    stopSlurp();
+    int pfd[2];
+    if (pipe2(pfd, O_NONBLOCK | O_CLOEXEC) != 0) return;
+
+    pid_t pid = fork();
+    if (pid == 0) {
+        close(pfd[0]);
+        dup2(pfd[1], STDOUT_FILENO);
+        close(pfd[1]);
+        int devnull = open("/dev/null", O_RDWR);
+        if (devnull >= 0) {
+            dup2(devnull, STDIN_FILENO);
+            dup2(devnull, STDERR_FILENO);
+            close(devnull);
+        }
+        execlp("slurp", "slurp", "-f", "%wx%h+%x+%y", static_cast<char*>(nullptr));
+        _exit(127);
+    } else if (pid < 0) {
+        close(pfd[0]);
+        close(pfd[1]);
+        return;
+    }
+
+    close(pfd[1]);
+    slurpPid_ = pid;
+    slurpFd_ = pfd[0];
+    slurpBuf_.clear();
+    loop_->addFd(slurpFd_, POLLIN, [this](short revents) {
+        handleSlurpReadable(revents);
+    });
+    if (onChanged) onChanged();
+}
+
+void RecorderService::handleSlurpReadable(short revents) {
+    char tmp[256];
+    bool eof = false;
+    for (;;) {
+        ssize_t n = read(slurpFd_, tmp, sizeof(tmp));
+        if (n > 0) slurpBuf_.append(tmp, static_cast<size_t>(n));
+        else if (n == 0) { eof = true; break; }
+        else { if (errno != EAGAIN && errno != EWOULDBLOCK) eof = true; break; }
+    }
+    if (eof || (revents & (POLLHUP | POLLERR))) {
+        std::string geom = slurpBuf_;
+        while (!geom.empty() && (geom.back() == '\n' || geom.back() == '\r' || geom.back() == ' ')) {
+            geom.pop_back();
+        }
+        slurpBuf_.clear();
+        stopSlurp();
+        if (!geom.empty() && geom.find('x') != std::string::npos && geom.find('+') != std::string::npos) {
+            beginCountdown(geom);
+        } else if (onChanged) {
+            onChanged();
+        }
+    }
+}
+
+void RecorderService::stopSlurp() {
+    if (slurpFd_ >= 0) {
+        if (loop_) loop_->removeFd(slurpFd_);
+        close(slurpFd_);
+        slurpFd_ = -1;
+    }
+    if (slurpPid_ > 0) {
+        kill(slurpPid_, SIGTERM);
+        int st = 0;
+        waitpid(slurpPid_, &st, WNOHANG);
+        slurpPid_ = -1;
+    }
+}
+
+static uint64_t recSteadyNowMs() {
+    using namespace std::chrono;
+    return static_cast<uint64_t>(duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count());
+}
+
+double RecorderService::countdownProgress() const {
+    if (!counting_ || countdownTotal_ <= 0) return 0.0;
+    double totalMs = static_cast<double>(countdownTotal_) * 1000.0;
+    double elapsedMs = static_cast<double>(recSteadyNowMs() - countdownStartMs_);
+    return std::clamp(1.0 - (elapsedMs / totalMs), 0.0, 1.0);
 }
 
 void RecorderService::beginCountdown(const std::string& target) {
@@ -87,6 +218,7 @@ void RecorderService::beginCountdown(const std::string& target) {
     countdownTarget_ = target;
     countdownTotal_ = cdSec;
     countdownLeft_ = cdSec;
+    countdownStartMs_ = recSteadyNowMs();
     counting_ = true;
     if (onCountdownStarted) onCountdownStarted(countdownTotal_);
     if (onCountdownTick) onCountdownTick(countdownLeft_);
@@ -156,9 +288,18 @@ void RecorderService::launchRecorder(const std::string& target) {
             dup2(devnull, STDERR_FILENO);
             close(devnull);
         }
-        std::vector<std::string> args = {
-            "gpu-screen-recorder",
-            "-w", target,
+        bool isRegion = (target.find('x') != std::string::npos && target.find('+') != std::string::npos);
+        std::vector<std::string> args = {"gpu-screen-recorder"};
+        if (isRegion) {
+            args.push_back("-w");
+            args.push_back("region");
+            args.push_back("-region");
+            args.push_back(target);
+        } else {
+            args.push_back("-w");
+            args.push_back(target);
+        }
+        args.insert(args.end(), {
             "-f", fpsStr,
             "-bm", "cbr",
             "-q", brStr,
@@ -168,7 +309,7 @@ void RecorderService::launchRecorder(const std::string& target) {
             "-k", codecStr,
             "-fallback-cpu-encoding", "yes",
             "-cursor", curStr
-        };
+        });
         if (audDesk) { args.push_back("-a"); args.push_back("default_output"); }
         if (audMic) { args.push_back("-a"); args.push_back("default_input"); }
         args.push_back("-o");
@@ -224,6 +365,7 @@ void RecorderService::pollRecorderChild() {
     if (wasRecording && !lastFile_.empty()) {
         std::error_code ec;
         if (fs::exists(lastFile_, ec) && fs::file_size(lastFile_, ec) > 0) {
+            refreshRecent();
             if (onRecordingSaved) onRecordingSaved(lastFile_, lastSavedDuration_);
         }
     }
@@ -256,11 +398,17 @@ void RecorderService::openPathDetached(const std::string& path) {
     proc::openDetached(path);
 }
 
+void RecorderService::openFile(const std::string& path) const {
+    openPathDetached(path);
+}
+
 void RecorderService::openLastFile() const {
     openPathDetached(lastFile_);
 }
 
 void RecorderService::openOutDir() const {
+    std::error_code ec;
+    fs::create_directories(outDir_, ec);
     openPathDetached(outDir_);
 }
 

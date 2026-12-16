@@ -16,7 +16,61 @@ static std::string popUtf8Char(const std::string& s) {
     return s.substr(0, i);
 }
 
+static std::string trimLauncherStr(const std::string& s) {
+    size_t a = 0;
+    while (a < s.size() && std::isspace(static_cast<unsigned char>(s[a]))) ++a;
+    size_t b = s.size();
+    while (b > a && std::isspace(static_cast<unsigned char>(s[b - 1]))) --b;
+    return s.substr(a, b - a);
+}
+
+static bool launcherHasExtPattern(const std::string& t) {
+    if (t.size() < 3 || t[0] != '*' || t[1] != '.') return false;
+    for (size_t i = 2; i < t.size(); ++i) {
+        unsigned char c = static_cast<unsigned char>(t[i]);
+        if (!std::isalnum(c) && c != '_' && c != '.' && c != '-') return false;
+    }
+    return true;
+}
+
+static bool launcherHasFilePrefix(const std::string& t) {
+    if (launcherHasExtPattern(t)) return true;
+    if (!t.empty() && t[0] == '/') return true;
+    if (t.size() >= 2 && (t[0] == 'f' || t[0] == 'F') && std::isspace(static_cast<unsigned char>(t[1]))) return true;
+    return false;
+}
+
+static std::string launcherEffectiveFileQuery(const std::string& t) {
+    if (t.size() >= 2 && (t[0] == 'f' || t[0] == 'F') && std::isspace(static_cast<unsigned char>(t[1]))) {
+        return trimLauncherStr(t.substr(2));
+    }
+    if (!t.empty() && t[0] == '/') return trimLauncherStr(t.substr(1));
+    return t;
+}
+
 PanelManager::PanelManager() = default;
+PanelManager::~PanelManager() {
+    releaseSysmonSparkTex();
+}
+
+void PanelManager::syncLauncherFileSearch() {
+    auto& hub = ServiceHub::instance();
+    if (launcherShowHidden_) {
+        hub.fileSearch.clear();
+        return;
+    }
+    auto calc = Calculator::evaluate(launcherQuery_);
+    std::string trimmed = trimLauncherStr(launcherQuery_);
+    bool extPat = launcherHasExtPattern(trimmed);
+    bool fileMode = launcherFilesOnly_ || launcherHasFilePrefix(trimmed);
+    std::string effQ = launcherEffectiveFileQuery(trimmed);
+    bool active = !calc.valid && (extPat || effQ.size() >= (fileMode ? 1u : 2u));
+    if (active) {
+        hub.fileSearch.search(effQ, fileMode ? 25 : 10);
+    } else {
+        hub.fileSearch.clear();
+    }
+}
 
 void PanelManager::onPanelOpened(const std::string& panelName) {
     draggingMaster_ = false;
@@ -28,6 +82,13 @@ void PanelManager::onPanelOpened(const std::string& panelName) {
         launcherSelected_ = 0;
         launcherScroll_ = 0;
         launcherHovered_ = -1;
+        launcherFilesOnly_ = false;
+        launcherShowHidden_ = false;
+        launcherFilesBtnHovered_ = false;
+        launcherHiddenBtnHovered_ = false;
+        launcherHoverActionIdx_ = -1;
+        launcherHoverActionBtn_ = 0;
+        ServiceHub::instance().fileSearch.clear();
         caret_.resetBlink();
     } else if (panelName == "notifications") {
         notifScroll_ = 0;
@@ -44,6 +105,7 @@ void PanelManager::onPanelOpened(const std::string& panelName) {
         weatherCityHovered_ = false;
     } else {
         p0OnOpened(panelName);
+        p1OnOpened(panelName);
     }
 }
 
@@ -51,11 +113,15 @@ void PanelManager::onPanelClosed(const std::string& panelName) {
     draggingMaster_ = false;
     draggingMic_ = false;
     draggingStreamIdx_ = -1;
+    if (panelName == "launcher") {
+        ServiceHub::instance().fileSearch.clear();
+    }
     p0OnClosed(panelName);
+    p1OnClosed(panelName);
 }
 
 bool PanelManager::wantsTextInput(const std::string& panelName) const {
-    return panelName == "launcher" || panelName == "clipboard";
+    return panelName == "launcher" || panelName == "clipboard" || panelName == "wallpaper";
 }
 
 bool PanelManager::isGeometryAnimating(const std::string& panelName) const {
@@ -73,7 +139,7 @@ bool PanelManager::isGeometryAnimating(const std::string& panelName) const {
     if (panelName == "weather") {
         return weatherCityScale_.isRunning();
     }
-    return p0IsGeometryAnimating(panelName);
+    return p0IsGeometryAnimating(panelName) || p1IsGeometryAnimating(panelName);
 }
 
 void PanelManager::getPanelDimensions(const std::string& panelName, float& outImplicitW, float& outImplicitH) const {
@@ -84,9 +150,24 @@ void PanelManager::getPanelDimensions(const std::string& panelName, float& outIm
     if (panelName == "launcher") {
         outImplicitW = T.pxf(410);
         auto calc = Calculator::evaluate(launcherQuery_);
-        auto matches = hub.apps.search(launcherQuery_, 40);
+        int itemCount = 0;
+        if (launcherShowHidden_) {
+            itemCount = static_cast<int>(hub.apps.hiddenApps().size());
+        } else {
+            std::string trimmed = trimLauncherStr(launcherQuery_);
+            bool fileMode = launcherFilesOnly_ || launcherHasFilePrefix(trimmed);
+            if (!fileMode) {
+                itemCount += static_cast<int>(hub.apps.search(launcherQuery_, 40).size());
+            }
+            bool extPat = launcherHasExtPattern(trimmed);
+            std::string effQ = launcherEffectiveFileQuery(trimmed);
+            bool fileActive = !calc.valid && (extPat || effQ.size() >= (fileMode ? 1u : 2u));
+            if (fileActive) {
+                itemCount += static_cast<int>(hub.fileSearch.results().size());
+            }
+        }
         int maxRows = calc.valid ? 4 : 6;
-        int rows = std::min<int>(maxRows, static_cast<int>(matches.size()));
+        int rows = std::min<int>(maxRows, itemCount);
         float listH = std::max(T.pxf(52), rows * T.pxf(52));
         float calcH = calc.valid ? T.pxf(82) : 0.0f;
         outImplicitH = std::min(T.pxf(440), T.pxf(52) + calcH + listH);
@@ -140,6 +221,9 @@ void PanelManager::getPanelDimensions(const std::string& panelName, float& outIm
     }
 
     if (p0GetDimensions(panelName, outImplicitW, outImplicitH)) {
+        return;
+    }
+    if (p1GetDimensions(panelName, outImplicitW, outImplicitH)) {
         return;
     }
 
@@ -206,6 +290,7 @@ bool PanelManager::update(const std::string& panelName, double dtMs) {
         anim |= weatherCityScale_.update(dtMs);
     } else {
         anim |= p0Update(panelName, dtMs);
+        anim |= p1Update(panelName, dtMs);
     }
 
     return anim;
@@ -232,6 +317,12 @@ void PanelManager::draw(GlRenderer& gl, TextRenderer& tr, IconCache& icons,
         drawTimer(gl, tr, w, h);
     } else if (panelName == "clipboard") {
         drawClipboard(gl, tr, icons, w, h);
+    } else if (panelName == "sysmon") {
+        drawSysmon(gl, tr, w, h);
+    } else if (panelName == "wallpaper") {
+        drawWallpaper(gl, tr, icons, w, h);
+    } else if (panelName == "recorder") {
+        drawRecorder(gl, tr, w, h);
     } else {
         drawPlaceholder(gl, tr, panelName, w, h);
     }
@@ -244,45 +335,85 @@ void PanelManager::drawLauncher(GlRenderer& gl, TextRenderer& tr, IconCache& ico
     const auto& T = Theme::instance();
     const auto& hub = ServiceHub::instance();
     auto calc = Calculator::evaluate(launcherQuery_);
+    std::string trimmed = trimLauncherStr(launcherQuery_);
+    bool fileMode = !launcherShowHidden_ && (launcherFilesOnly_ || launcherHasFilePrefix(trimmed));
+    bool extPat = launcherHasExtPattern(trimmed);
+    std::string effFileQ = launcherEffectiveFileQuery(trimmed);
+    bool fileActive = !launcherShowHidden_ && !calc.valid && (extPat || effFileQ.size() >= (fileMode ? 1u : 2u));
 
     // 1. Search bar (height 36px)
     float barH = T.pxf(36);
-    tr.drawIcon(gl, calc.valid ? "calculate" : "search",
-                T.pxf(14), barH * 0.5f, T.px(17),
-                calc.valid ? Theme::orange : Theme::text2);
+    float barCy = barH * 0.5f;
+    std::string leadIcon = launcherShowHidden_ ? "visibility_off"
+                         : fileMode ? "folder"
+                         : calc.valid ? "calculate" : "search";
+    Color leadCol = launcherShowHidden_ ? Theme::orange
+                  : fileMode ? Theme::blue
+                  : calc.valid ? Theme::orange : Theme::text2;
+    tr.drawIcon(gl, leadIcon, T.pxf(14), barCy, T.px(17), leadCol);
 
-    float rightReserve = launcherQuery_.empty() ? T.pxf(12) : T.pxf(38);
-    TextStyle inpStyle{T.fontFamily, T.px(13), FontWeight::Regular, false, 0,
-                       static_cast<int>(w - T.pxf(33) - rightReserve)};
-    float textX = T.pxf(33);
-    if (launcherQuery_.empty()) {
-        TextStyle phStyle{T.fontFamily, T.px(12), FontWeight::Regular, false, 0,
-                          static_cast<int>(w - T.pxf(44))};
-        tr.drawTextVCentered(gl, "Search apps or calculate...", textX, barH * 0.5f, phStyle, Theme::text3);
-        caret_.draw(gl, textX, barH * 0.5f, T.pxf(16));
-    } else {
-        tr.drawTextVCentered(gl, launcherQuery_, textX, barH * 0.5f, inpStyle, Theme::text);
-        int tw = 0, th = 0;
-        tr.measureText(launcherQuery_, inpStyle, tw, th);
-        caret_.draw(gl, std::min(w - rightReserve, textX + static_cast<float>(tw) + 1.0f),
-                    barH * 0.5f, T.pxf(16));
+    // Right-side action buttons in search bar: [Clear] [Hidden] [Files]
+    float btnS = T.pxf(24);
+    float btnY = (barH - btnS) * 0.5f;
+    float rx = w - T.pxf(4);
 
-        // Clear button
-        float cs = T.pxf(24);
-        launcherClearBtn_ = Rect{w - cs - T.pxf(4), (barH - cs) * 0.5f, cs, cs};
-        gl.drawRoundedRect(launcherClearBtn_.x, launcherClearBtn_.y, cs, cs, T.pxf(7),
-                           Color::rgba(1, 1, 1, 0.08f));
-        tr.drawIcon(gl, "close", launcherClearBtn_.x + cs * 0.5f, launcherClearBtn_.y + cs * 0.5f,
-                    T.px(15), Theme::text2);
+    launcherClearBtn_ = Rect{};
+    if (!launcherQuery_.empty()) {
+        rx -= btnS;
+        launcherClearBtn_ = Rect{rx, btnY, btnS, btnS};
+        gl.drawRoundedRect(rx, btnY, btnS, btnS, T.pxf(7), Color::rgba(1, 1, 1, 0.08f));
+        tr.drawIcon(gl, "close", rx + btnS * 0.5f, barCy, T.px(15), Theme::text2);
+        rx -= T.pxf(4);
     }
 
-    // Thin separator (8px spacing matching Column spacing)
+    launcherHiddenBtn_ = Rect{};
+    if (hub.apps.hiddenCount() > 0 || launcherShowHidden_) {
+        rx -= btnS;
+        launcherHiddenBtn_ = Rect{rx, btnY, btnS, btnS};
+        Color bg = launcherShowHidden_ ? Theme::orange.withAlpha(0.24f)
+                 : (launcherHiddenBtnHovered_ ? Color::rgba(1, 1, 1, 0.12f) : Color::rgba(1, 1, 1, 0.06f));
+        gl.drawRoundedRect(rx, btnY, btnS, btnS, T.pxf(7), bg);
+        tr.drawIcon(gl, launcherShowHidden_ ? "visibility" : "visibility_off",
+                    rx + btnS * 0.5f, barCy, T.px(14),
+                    launcherShowHidden_ ? Theme::orange : Theme::text2);
+        rx -= T.pxf(4);
+    }
+
+    rx -= btnS;
+    launcherFilesBtn_ = Rect{rx, btnY, btnS, btnS};
+    {
+        Color bg = launcherFilesOnly_ ? Theme::blue.withAlpha(0.24f)
+                 : (launcherFilesBtnHovered_ ? Color::rgba(1, 1, 1, 0.12f) : Color::rgba(1, 1, 1, 0.06f));
+        gl.drawRoundedRect(rx, btnY, btnS, btnS, T.pxf(7), bg);
+        tr.drawIcon(gl, "folder", rx + btnS * 0.5f, barCy, T.px(14),
+                    launcherFilesOnly_ ? Theme::blue : Theme::text2);
+    }
+    rx -= T.pxf(6);
+
+    float textX = T.pxf(33);
+    float maxInpW = std::max(T.pxf(40), rx - textX);
+    TextStyle inpStyle{T.fontFamily, T.px(13), FontWeight::Regular, false, 0, static_cast<int>(maxInpW)};
+    if (launcherQuery_.empty()) {
+        const char* ph = launcherShowHidden_ ? "Hidden apps (click eye to restore)..."
+                       : launcherFilesOnly_ ? "Search files in ~..."
+                       : "Search apps, files, or calculate...";
+        TextStyle phStyle{T.fontFamily, T.px(12), FontWeight::Regular, false, 0, static_cast<int>(maxInpW)};
+        tr.drawTextVCentered(gl, ph, textX, barCy, phStyle, Theme::text3);
+        caret_.draw(gl, textX, barCy, T.pxf(16));
+    } else {
+        tr.drawTextVCentered(gl, launcherQuery_, textX, barCy, inpStyle, Theme::text);
+        int tw = 0, th = 0;
+        tr.measureText(launcherQuery_, inpStyle, tw, th);
+        caret_.draw(gl, std::min(rx, textX + static_cast<float>(tw) + 1.0f), barCy, T.pxf(16));
+    }
+
+    // Thin separator
     float curY = barH + T.pxf(8);
     gl.drawRoundedRect(0, curY, w, 1.0f, 0.0f, Color::rgba(1, 1, 1, 0.08f));
     curY += T.pxf(9);
 
-    // 2. Live Calculator Card (74px, radius 13px — exact LauncherPanel.qml lines 433-605)
-    if (calc.valid) {
+    // 2. Live Calculator Card (74px, radius 13px)
+    if (!launcherShowHidden_ && calc.valid) {
         float cardH = T.pxf(74);
         bool focusedCard = (launcherSelected_ == -1);
         bool justCopied = (!calcJustCopied_.empty() && calcJustCopied_ == calc.formatted);
@@ -306,7 +437,6 @@ void PanelManager::drawLauncher(GlRenderer& gl, TextRenderer& tr, IconCache& ico
         TextStyle valSt{T.fontFamily, T.px(22), FontWeight::Bold, true, 0, static_cast<int>(w - T.pxf(115))};
         tr.drawTextVCentered(gl, calc.formatted, T.pxf(16), curY + T.pxf(49), valSt, Theme::text);
 
-        // Copy button on right (height 32px, radius 9px)
         float btnW = T.pxf(72);
         float btnH = T.pxf(32);
         float bx = w - btnW - T.pxf(12);
@@ -324,11 +454,34 @@ void PanelManager::drawLauncher(GlRenderer& gl, TextRenderer& tr, IconCache& ico
         curY += cardH + T.pxf(8);
     }
 
-    // 3. Application List (rows 50px, spacing 2px, radius 11px)
-    auto matches = hub.apps.search(launcherQuery_, 40);
-    if (matches.empty()) {
+    // 3. Build unified list: apps + files (or hidden apps)
+    struct UnifiedRow {
+        int kind = 0; // 0=app, 1=file, 2=hiddenApp
+        const DesktopApp* app = nullptr;
+        const FileSearchItem* file = nullptr;
+    };
+    std::vector<UnifiedRow> rows;
+    auto appMatches = (!launcherShowHidden_ && !fileMode) ? hub.apps.search(launcherQuery_, 40) : std::vector<const DesktopApp*>{};
+    auto hiddenList = launcherShowHidden_ ? hub.apps.hiddenApps() : std::vector<const DesktopApp*>{};
+
+    if (launcherShowHidden_) {
+        for (const auto* a : hiddenList) rows.push_back(UnifiedRow{2, a, nullptr});
+    } else {
+        for (const auto* a : appMatches) rows.push_back(UnifiedRow{0, a, nullptr});
+        if (fileActive) {
+            for (const auto& f : hub.fileSearch.results()) rows.push_back(UnifiedRow{1, nullptr, &f});
+        }
+    }
+
+    launcherRowHits_.clear();
+
+    if (rows.empty()) {
+        const char* emptyMsg = launcherShowHidden_ ? "No hidden applications"
+                             : (fileActive && hub.fileSearch.searching()) ? "Searching files..."
+                             : fileMode ? "No matching files"
+                             : "No matching applications";
         TextStyle emptySt{T.fontFamily, T.px(12), FontWeight::Regular};
-        tr.drawTextCentered(gl, "No matching applications", w * 0.5f, curY + T.pxf(24), emptySt, Theme::text3);
+        tr.drawTextCentered(gl, emptyMsg, w * 0.5f, curY + T.pxf(24), emptySt, Theme::text3);
         return;
     }
 
@@ -336,15 +489,20 @@ void PanelManager::drawLauncher(GlRenderer& gl, TextRenderer& tr, IconCache& ico
     float rowStep = T.pxf(52);
     float availH = std::max(rowH, h - curY);
     int visibleRows = std::max(1, static_cast<int>(std::floor((availH + T.pxf(2)) / rowStep)));
-    int maxScroll = std::max(0, static_cast<int>(matches.size()) - visibleRows);
+    int maxScroll = std::max(0, static_cast<int>(rows.size()) - visibleRows);
     launcherScroll_ = std::clamp(launcherScroll_, 0, maxScroll);
+    if (launcherSelected_ >= static_cast<int>(rows.size())) {
+        launcherSelected_ = static_cast<int>(rows.size()) - 1;
+    }
 
     int iconPx = T.px(22);
+    float actS = T.pxf(24);
     for (int i = 0; i < visibleRows; ++i) {
         int idx = launcherScroll_ + i;
-        if (idx >= static_cast<int>(matches.size())) break;
-        const DesktopApp* app = matches[static_cast<size_t>(idx)];
+        if (idx >= static_cast<int>(rows.size())) break;
+        const auto& u = rows[static_cast<size_t>(idx)];
         float ry = curY + i * rowStep;
+        float rcy = ry + rowH * 0.5f;
         bool sel = (idx == launcherSelected_);
         bool hov = (idx == launcherHovered_);
 
@@ -354,34 +512,126 @@ void PanelManager::drawLauncher(GlRenderer& gl, TextRenderer& tr, IconCache& ico
         }
         if (sel) {
             gl.drawRoundedRect(T.pxf(4), ry + (rowH - T.pxf(22)) * 0.5f, T.pxf(3), T.pxf(22),
-                               T.pxf(1.5f), Theme::text);
+                               T.pxf(1.5f), (u.kind == 1) ? Theme::blue : Theme::text);
         }
 
-        // App icon backdrop (34x34, radius 9)
+        // Icon backdrop (34x34, radius 9)
         float boxS = T.pxf(34);
         float boxX = T.pxf(14);
         float boxY = ry + (rowH - boxS) * 0.5f;
         gl.drawRoundedRect(boxX, boxY, boxS, boxS, T.pxf(9), Color::rgba(1, 1, 1, 0.06f));
 
-        GLuint tex = icons.getTexture(app->icon, iconPx * 2);
-        if (tex != 0) {
-            float ix = boxX + (boxS - static_cast<float>(iconPx)) * 0.5f;
-            float iy = boxY + (boxS - static_cast<float>(iconPx)) * 0.5f;
-            gl.drawTexture(tex, ix, iy, static_cast<float>(iconPx), static_cast<float>(iconPx),
-                           Color(1, 1, 1, 1), T.pxf(5));
-        } else {
-            tr.drawIcon(gl, "apps", boxX + boxS * 0.5f, boxY + boxS * 0.5f, T.px(18), Theme::text2);
+        LauncherRowHit hit;
+        hit.kind = u.kind;
+        hit.index = idx;
+        hit.rowRect = Rect{0, ry, w, rowH};
+
+        float rightLimit = w - T.pxf(12);
+        if (u.kind == 0 && u.app) {
+            hit.idOrPath = u.app->id;
+            GLuint tex = icons.getTexture(u.app->icon, iconPx * 2);
+            if (tex != 0) {
+                float ix = boxX + (boxS - static_cast<float>(iconPx)) * 0.5f;
+                float iy = boxY + (boxS - static_cast<float>(iconPx)) * 0.5f;
+                gl.drawTexture(tex, ix, iy, static_cast<float>(iconPx), static_cast<float>(iconPx),
+                               Color(1, 1, 1, 1), T.pxf(5));
+            } else {
+                tr.drawIcon(gl, "apps", boxX + boxS * 0.5f, boxY + boxS * 0.5f, T.px(18), Theme::text2);
+            }
+
+            // Right action buttons: Pin + Hide (shown on hover/select, or Pin badge when pinned)
+            bool showActs = sel || hov;
+            if (showActs) {
+                Rect hideR{w - T.pxf(10) - actS, rcy - actS * 0.5f, actS, actS};
+                Rect pinR{hideR.x - T.pxf(4) - actS, rcy - actS * 0.5f, actS, actS};
+                hit.pinOrFolderRect = pinR;
+                hit.hideOrUnhideRect = hideR;
+                hit.rowRect.w = pinR.x - T.pxf(4);
+                rightLimit = pinR.x - T.pxf(6);
+
+                bool pinHov = (launcherHoverActionIdx_ == idx && launcherHoverActionBtn_ == 1);
+                bool hideHov = (launcherHoverActionIdx_ == idx && launcherHoverActionBtn_ == 2);
+                if (pinHov || u.app->pinned) {
+                    gl.drawRoundedRect(pinR.x, pinR.y, actS, actS, T.pxf(6),
+                                       u.app->pinned ? Theme::orange.withAlpha(0.18f) : Color::rgba(1, 1, 1, 0.10f));
+                }
+                tr.drawIcon(gl, "push_pin", pinR.x + actS * 0.5f, rcy, T.px(14),
+                            u.app->pinned ? Theme::orange : (pinHov ? Theme::text : Theme::text3));
+
+                if (hideHov) {
+                    gl.drawRoundedRect(hideR.x, hideR.y, actS, actS, T.pxf(6), Theme::red.withAlpha(0.16f));
+                }
+                tr.drawIcon(gl, "visibility_off", hideR.x + actS * 0.5f, rcy, T.px(14),
+                            hideHov ? Theme::red : Theme::text3);
+            } else if (u.app->pinned) {
+                tr.drawIcon(gl, "push_pin", w - T.pxf(20), rcy, T.px(13), Theme::orange.mulAlpha(0.85f));
+                rightLimit = w - T.pxf(34);
+            }
+
+            float tx = boxX + boxS + T.pxf(12);
+            int textMaxW = std::max(T.px(40), static_cast<int>(rightLimit - tx));
+            TextStyle nameSt{T.fontFamily, T.px(13), FontWeight::DemiBold, false, 0, textMaxW};
+            tr.drawTextVCentered(gl, u.app->name, tx, ry + T.pxf(17), nameSt, Theme::text);
+
+            const std::string& sub = !u.app->genericName.empty() ? u.app->genericName
+                                   : (!u.app->comment.empty() ? u.app->comment : u.app->id);
+            TextStyle subSt{T.fontFamily, T.px(11), FontWeight::Regular, false, 0, textMaxW};
+            tr.drawTextVCentered(gl, sub, tx, ry + T.pxf(34), subSt, Theme::text2);
+        } else if (u.kind == 1 && u.file) {
+            hit.idOrPath = u.file->path;
+            hit.dirPath = u.file->dirPath;
+            hit.isDir = u.file->isDir;
+            tr.drawIcon(gl, u.file->icon, boxX + boxS * 0.5f, boxY + boxS * 0.5f, T.px(18), u.file->iconColor);
+
+            Rect fldR{w - T.pxf(10) - actS, rcy - actS * 0.5f, actS, actS};
+            hit.pinOrFolderRect = fldR;
+            hit.rowRect.w = fldR.x - T.pxf(4);
+            rightLimit = fldR.x - T.pxf(6);
+            bool fldHov = (launcherHoverActionIdx_ == idx && launcherHoverActionBtn_ == 1);
+            if (sel || hov) {
+                if (fldHov) gl.drawRoundedRect(fldR.x, fldR.y, actS, actS, T.pxf(6), Color::rgba(1, 1, 1, 0.12f));
+                tr.drawIcon(gl, "folder_open", fldR.x + actS * 0.5f, rcy, T.px(14),
+                            fldHov ? Theme::blue : Theme::text3);
+            }
+
+            float tx = boxX + boxS + T.pxf(12);
+            int textMaxW = std::max(T.px(40), static_cast<int>(rightLimit - tx));
+            TextStyle nameSt{T.fontFamily, T.px(13), FontWeight::DemiBold, false, 0, textMaxW};
+            tr.drawTextVCentered(gl, u.file->name, tx, ry + T.pxf(17), nameSt, Theme::text);
+
+            TextStyle subSt{T.fontFamily, T.px(11), FontWeight::Regular, false, 0, textMaxW};
+            tr.drawTextVCentered(gl, u.file->relDir, tx, ry + T.pxf(34), subSt, Theme::text3);
+        } else if (u.kind == 2 && u.app) {
+            hit.idOrPath = u.app->id;
+            GLuint tex = icons.getTexture(u.app->icon, iconPx * 2);
+            if (tex != 0) {
+                float ix = boxX + (boxS - static_cast<float>(iconPx)) * 0.5f;
+                float iy = boxY + (boxS - static_cast<float>(iconPx)) * 0.5f;
+                gl.drawTexture(tex, ix, iy, static_cast<float>(iconPx), static_cast<float>(iconPx),
+                               Color(1, 1, 1, 0.65f), T.pxf(5));
+            } else {
+                tr.drawIcon(gl, "apps", boxX + boxS * 0.5f, boxY + boxS * 0.5f, T.px(18), Theme::text3);
+            }
+
+            Rect unhideR{w - T.pxf(10) - actS, rcy - actS * 0.5f, actS, actS};
+            hit.hideOrUnhideRect = unhideR;
+            hit.rowRect.w = unhideR.x - T.pxf(4);
+            rightLimit = unhideR.x - T.pxf(6);
+            bool uHov = (launcherHoverActionIdx_ == idx && launcherHoverActionBtn_ == 2);
+            gl.drawRoundedRect(unhideR.x, unhideR.y, actS, actS, T.pxf(6),
+                               uHov ? Theme::green.withAlpha(0.22f) : Color::rgba(1, 1, 1, 0.08f));
+            tr.drawIcon(gl, "visibility", unhideR.x + actS * 0.5f, rcy, T.px(14),
+                        uHov ? Theme::green : Theme::text2);
+
+            float tx = boxX + boxS + T.pxf(12);
+            int textMaxW = std::max(T.px(40), static_cast<int>(rightLimit - tx));
+            TextStyle nameSt{T.fontFamily, T.px(13), FontWeight::DemiBold, false, 0, textMaxW};
+            tr.drawTextVCentered(gl, u.app->name, tx, ry + T.pxf(17), nameSt, Theme::text2);
+            TextStyle subSt{T.fontFamily, T.px(11), FontWeight::Regular, false, 0, textMaxW};
+            tr.drawTextVCentered(gl, "Hidden · click eye or Enter to restore", tx, ry + T.pxf(34), subSt, Theme::text3);
         }
 
-        float tx = boxX + boxS + T.pxf(12);
-        int textMaxW = static_cast<int>(w - tx - T.pxf(12));
-        TextStyle nameSt{T.fontFamily, T.px(13), FontWeight::DemiBold, false, 0, textMaxW};
-        tr.drawTextVCentered(gl, app->name, tx, ry + T.pxf(17), nameSt, Theme::text);
-
-        const std::string& sub = !app->genericName.empty() ? app->genericName
-                               : (!app->comment.empty() ? app->comment : app->id);
-        TextStyle subSt{T.fontFamily, T.px(11), FontWeight::Regular, false, 0, textMaxW};
-        tr.drawTextVCentered(gl, sub, tx, ry + T.pxf(34), subSt, Theme::text2);
+        launcherRowHits_.push_back(std::move(hit));
     }
 }
 
@@ -992,20 +1242,42 @@ bool PanelManager::onPointerMove(const std::string& panelName, float lx, float l
     auto& hub = ServiceHub::instance();
 
     if (panelName == "launcher") {
-        auto calc = Calculator::evaluate(launcherQuery_);
-        float listTop = T.pxf(53) + (calc.valid ? T.pxf(82) : 0.0f);
-        if (ly >= listTop) {
-            int row = static_cast<int>((ly - listTop) / T.pxf(52));
-            auto matches = hub.apps.search(launcherQuery_, 40);
-            int idx = launcherScroll_ + row;
-            if (idx >= 0 && idx < static_cast<int>(matches.size())) {
-                launcherHovered_ = idx;
-                launcherSelected_ = idx;
-                return true;
+        bool fh = launcherFilesBtn_.contains(lx, ly);
+        bool hh = launcherHiddenBtn_.w > 0 && launcherHiddenBtn_.contains(lx, ly);
+        bool changed = (fh != launcherFilesBtnHovered_ || hh != launcherHiddenBtnHovered_);
+        launcherFilesBtnHovered_ = fh;
+        launcherHiddenBtnHovered_ = hh;
+
+        int nextHov = -1;
+        int nextActIdx = -1;
+        int nextActBtn = 0;
+        for (const auto& rh : launcherRowHits_) {
+            if (rh.pinOrFolderRect.w > 0 && rh.pinOrFolderRect.contains(lx, ly)) {
+                nextHov = rh.index;
+                nextActIdx = rh.index;
+                nextActBtn = 1;
+                break;
+            }
+            if (rh.hideOrUnhideRect.w > 0 && rh.hideOrUnhideRect.contains(lx, ly)) {
+                nextHov = rh.index;
+                nextActIdx = rh.index;
+                nextActBtn = 2;
+                break;
+            }
+            if (rh.rowRect.contains(lx, ly)) {
+                nextHov = rh.index;
+                break;
             }
         }
-        launcherHovered_ = -1;
-        return false;
+        if (nextHov != launcherHovered_ || nextActIdx != launcherHoverActionIdx_ ||
+            nextActBtn != launcherHoverActionBtn_) {
+            launcherHovered_ = nextHov;
+            if (nextHov >= 0) launcherSelected_ = nextHov;
+            launcherHoverActionIdx_ = nextActIdx;
+            launcherHoverActionBtn_ = nextActBtn;
+            changed = true;
+        }
+        return changed;
     }
 
     if (panelName == "notifications") {
@@ -1078,6 +1350,9 @@ bool PanelManager::onPointerMove(const std::string& panelName, float lx, float l
         return changed;
     }
 
+    if (panelName == "sysmon" || panelName == "wallpaper" || panelName == "recorder") {
+        return p1PointerMove(panelName, lx, ly, w, h);
+    }
     return p0PointerMove(panelName, lx, ly, w, h);
 }
 
@@ -1090,6 +1365,9 @@ bool PanelManager::onPointerButton(const std::string& panelName, float lx, float
     if (panelName == "calendar" || panelName == "power" ||
         panelName == "timer" || panelName == "clipboard") {
         return p0PointerButton(panelName, lx, ly, w, h, button, pressed);
+    }
+    if (panelName == "sysmon" || panelName == "wallpaper" || panelName == "recorder") {
+        return p1PointerButton(panelName, lx, ly, w, h, button, pressed);
     }
 
     if (!pressed) {
@@ -1104,25 +1382,70 @@ bool PanelManager::onPointerButton(const std::string& panelName, float lx, float
             launcherQuery_.clear();
             launcherSelected_ = 0;
             launcherScroll_ = 0;
+            syncLauncherFileSearch();
+            return true;
+        }
+        if (launcherFilesBtn_.contains(lx, ly)) {
+            launcherFilesOnly_ = !launcherFilesOnly_;
+            launcherShowHidden_ = false;
+            launcherSelected_ = 0;
+            launcherScroll_ = 0;
+            syncLauncherFileSearch();
+            return true;
+        }
+        if (launcherHiddenBtn_.w > 0 && launcherHiddenBtn_.contains(lx, ly)) {
+            launcherShowHidden_ = !launcherShowHidden_;
+            launcherFilesOnly_ = false;
+            launcherSelected_ = 0;
+            launcherScroll_ = 0;
+            syncLauncherFileSearch();
             return true;
         }
         auto calc = Calculator::evaluate(launcherQuery_);
         float cardTop = T.pxf(53);
-        if (calc.valid && ly >= cardTop && ly <= cardTop + T.pxf(74)) {
+        if (!launcherShowHidden_ && calc.valid && ly >= cardTop && ly <= cardTop + T.pxf(74)) {
             Calculator::copyToClipboard(calc.formatted);
             calcJustCopied_ = calc.formatted;
             calcCopiedTimerMs_ = 1600.0;
             return true;
         }
-        float listTop = cardTop + (calc.valid ? T.pxf(82) : 0.0f);
-        if (ly >= listTop) {
-            int row = static_cast<int>((ly - listTop) / T.pxf(52));
-            auto matches = hub.apps.search(launcherQuery_, 40);
-            int idx = launcherScroll_ + row;
-            if (idx >= 0 && idx < static_cast<int>(matches.size())) {
-                hub.apps.launch(*matches[static_cast<size_t>(idx)]);
-                if (onRequestCollapse) onRequestCollapse();
-                return true;
+        for (const auto& rh : launcherRowHits_) {
+            if (rh.kind == 0) {
+                if (rh.pinOrFolderRect.w > 0 && rh.pinOrFolderRect.contains(lx, ly)) {
+                    hub.apps.togglePin(rh.idOrPath);
+                    return true;
+                }
+                if (rh.hideOrUnhideRect.w > 0 && rh.hideOrUnhideRect.contains(lx, ly)) {
+                    hub.apps.hideApp(rh.idOrPath);
+                    return true;
+                }
+                if (rh.rowRect.contains(lx, ly)) {
+                    for (const auto& a : hub.apps.allApps()) {
+                        if (a.id == rh.idOrPath) {
+                            hub.apps.launch(a);
+                            if (onRequestCollapse) onRequestCollapse();
+                            return true;
+                        }
+                    }
+                }
+            } else if (rh.kind == 1) {
+                if (rh.pinOrFolderRect.w > 0 && rh.pinOrFolderRect.contains(lx, ly)) {
+                    hub.fileSearch.open(rh.isDir ? rh.idOrPath : rh.dirPath);
+                    if (onRequestCollapse) onRequestCollapse();
+                    return true;
+                }
+                if (rh.rowRect.contains(lx, ly)) {
+                    hub.fileSearch.open(rh.idOrPath);
+                    if (onRequestCollapse) onRequestCollapse();
+                    return true;
+                }
+            } else if (rh.kind == 2) {
+                if ((rh.hideOrUnhideRect.w > 0 && rh.hideOrUnhideRect.contains(lx, ly)) ||
+                    rh.rowRect.contains(lx, ly)) {
+                    hub.apps.unhideApp(rh.idOrPath);
+                    if (hub.apps.hiddenCount() == 0) launcherShowHidden_ = false;
+                    return true;
+                }
             }
         }
         return false;
@@ -1261,6 +1584,7 @@ bool PanelManager::onWheel(const std::string& panelName, float deltaY) {
         ServiceHub::instance().audio.stepVolume(deltaY > 0.0f ? 0.03 : -0.03);
         return true;
     }
+    if (p1Wheel(panelName, deltaY)) return true;
     return p0Wheel(panelName, deltaY);
 }
 
@@ -1271,6 +1595,9 @@ bool PanelManager::onKeyPress(const std::string& panelName, uint32_t keysym, uin
     if (panelName == "calendar" || panelName == "power" ||
         panelName == "timer" || panelName == "clipboard") {
         return p0KeyPress(panelName, keysym, modifiers, utf8);
+    }
+    if (panelName == "sysmon" || panelName == "wallpaper" || panelName == "recorder") {
+        return p1KeyPress(panelName, keysym, modifiers, utf8);
     }
 
     if (panelName == "notifications") {
@@ -1329,8 +1656,46 @@ bool PanelManager::onKeyPress(const std::string& panelName, uint32_t keysym, uin
 
     if (panelName != "launcher") return false;
 
+    bool ctrl = (modifiers & 4u) != 0;
     auto calc = Calculator::evaluate(launcherQuery_);
-    auto matches = hub.apps.search(launcherQuery_, 40);
+    std::string trimmed = trimLauncherStr(launcherQuery_);
+    bool fileMode = !launcherShowHidden_ && (launcherFilesOnly_ || launcherHasFilePrefix(trimmed));
+    bool extPat = launcherHasExtPattern(trimmed);
+    std::string effFileQ = launcherEffectiveFileQuery(trimmed);
+    bool fileActive = !launcherShowHidden_ && !calc.valid && (extPat || effFileQ.size() >= (fileMode ? 1u : 2u));
+
+    auto appMatches = (!launcherShowHidden_ && !fileMode) ? hub.apps.search(launcherQuery_, 40) : std::vector<const DesktopApp*>{};
+    auto hiddenList = launcherShowHidden_ ? hub.apps.hiddenApps() : std::vector<const DesktopApp*>{};
+    const auto& fileResults = fileActive ? hub.fileSearch.results() : std::vector<FileSearchItem>{};
+    int totalItems = launcherShowHidden_
+                         ? static_cast<int>(hiddenList.size())
+                         : (static_cast<int>(appMatches.size()) + static_cast<int>(fileResults.size()));
+
+    if (ctrl && (keysym == XKB_KEY_f || keysym == XKB_KEY_F)) {
+        launcherFilesOnly_ = !launcherFilesOnly_;
+        launcherShowHidden_ = false;
+        launcherSelected_ = 0;
+        launcherScroll_ = 0;
+        syncLauncherFileSearch();
+        return true;
+    }
+    if (ctrl && (keysym == XKB_KEY_p || keysym == XKB_KEY_P) && !launcherShowHidden_) {
+        if (launcherSelected_ >= 0 && launcherSelected_ < static_cast<int>(appMatches.size())) {
+            hub.apps.togglePin(appMatches[static_cast<size_t>(launcherSelected_)]->id);
+        }
+        return true;
+    }
+    if (ctrl && (keysym == XKB_KEY_h || keysym == XKB_KEY_H)) {
+        if (launcherShowHidden_) {
+            launcherShowHidden_ = false;
+            launcherSelected_ = 0;
+            launcherScroll_ = 0;
+            syncLauncherFileSearch();
+        } else if (launcherSelected_ >= 0 && launcherSelected_ < static_cast<int>(appMatches.size())) {
+            hub.apps.hideApp(appMatches[static_cast<size_t>(launcherSelected_)]->id);
+        }
+        return true;
+    }
 
     if (keysym == XKB_KEY_BackSpace) {
         if (!launcherQuery_.empty()) {
@@ -1339,21 +1704,22 @@ bool PanelManager::onKeyPress(const std::string& panelName, uint32_t keysym, uin
             launcherSelected_ = nextCalc.valid ? -1 : 0;
             launcherScroll_ = 0;
             caret_.resetBlink();
+            syncLauncherFileSearch();
             return true;
         }
         return false;
     }
     if (keysym == XKB_KEY_Down) {
-        int maxIdx = static_cast<int>(matches.size()) - 1;
+        int maxIdx = totalItems - 1;
         if (maxIdx >= 0) {
             launcherSelected_ = std::min(maxIdx, launcherSelected_ + 1);
-            int maxRows = calc.valid ? 4 : 6;
+            int maxRows = (!launcherShowHidden_ && calc.valid) ? 4 : 6;
             if (launcherSelected_ >= launcherScroll_ + maxRows) launcherScroll_ = launcherSelected_ - (maxRows - 1);
         }
         return true;
     }
     if (keysym == XKB_KEY_Up) {
-        int minIdx = calc.valid ? -1 : 0;
+        int minIdx = (!launcherShowHidden_ && calc.valid) ? -1 : 0;
         launcherSelected_ = std::max(minIdx, launcherSelected_ - 1);
         if (launcherSelected_ >= 0 && launcherSelected_ < launcherScroll_) {
             launcherScroll_ = launcherSelected_;
@@ -1361,25 +1727,41 @@ bool PanelManager::onKeyPress(const std::string& panelName, uint32_t keysym, uin
         return true;
     }
     if (keysym == XKB_KEY_Return || keysym == XKB_KEY_KP_Enter) {
-        if (calc.valid && (matches.empty() || launcherSelected_ == -1)) {
+        if (!launcherShowHidden_ && calc.valid && (totalItems == 0 || launcherSelected_ == -1)) {
             Calculator::copyToClipboard(calc.formatted);
             calcJustCopied_ = calc.formatted;
             calcCopiedTimerMs_ = 1600.0;
             return true;
         }
-        if (launcherSelected_ >= 0 && launcherSelected_ < static_cast<int>(matches.size())) {
-            hub.apps.launch(*matches[static_cast<size_t>(launcherSelected_)]);
+        if (launcherShowHidden_) {
+            if (launcherSelected_ >= 0 && launcherSelected_ < static_cast<int>(hiddenList.size())) {
+                hub.apps.unhideApp(hiddenList[static_cast<size_t>(launcherSelected_)]->id);
+                if (hub.apps.hiddenCount() == 0) launcherShowHidden_ = false;
+            }
+            return true;
+        }
+        if (launcherSelected_ >= 0 && launcherSelected_ < static_cast<int>(appMatches.size())) {
+            hub.apps.launch(*appMatches[static_cast<size_t>(launcherSelected_)]);
+            if (onRequestCollapse) onRequestCollapse();
+            return true;
+        }
+        int fileIdx = launcherSelected_ - static_cast<int>(appMatches.size());
+        if (fileIdx >= 0 && fileIdx < static_cast<int>(fileResults.size())) {
+            const auto& fi = fileResults[static_cast<size_t>(fileIdx)];
+            if (ctrl) hub.fileSearch.openFolder(fi);
+            else hub.fileSearch.open(fi.path);
             if (onRequestCollapse) onRequestCollapse();
             return true;
         }
         return true;
     }
-    if (!utf8.empty() && static_cast<unsigned char>(utf8[0]) >= 0x20) {
+    if (!ctrl && !utf8.empty() && static_cast<unsigned char>(utf8[0]) >= 0x20) {
         launcherQuery_ += utf8;
         auto nextCalc = Calculator::evaluate(launcherQuery_);
         launcherSelected_ = nextCalc.valid ? -1 : 0;
         launcherScroll_ = 0;
         caret_.resetBlink();
+        syncLauncherFileSearch();
         return true;
     }
     return false;

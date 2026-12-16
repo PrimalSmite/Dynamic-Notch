@@ -24,7 +24,10 @@ void IslandWindow::showOsd(const std::string& kind, int impulseDir) {
 
     if (kind == "rec_countdown") {
         osdTimerMs_ = 0.0;
-        lastRecCountdownLeft_ = hub.recorder.countdownLeft();
+        int tot = std::max(1, hub.recorder.countdownTotal());
+        int left = hub.recorder.countdownLeft();
+        lastRecCountdownLeft_ = left;
+        recCountdownRing_.snap(std::clamp(static_cast<double>(left) / static_cast<double>(tot), 0.0, 1.0));
         osdIconPop_.restartFrom(1.45, 1.0);
     } else if (kind == "layout") {
         osdTimerMs_ = T.layoutOsdMs;
@@ -489,8 +492,8 @@ void IslandWindow::renderOsdView(GlRenderer& gl, TextRenderer& tr, IconCache& ic
             tr.drawIcon(gl, hub.lastDevice.openIcon, rx + openW * 0.5f, cy, T.px(13), Theme::text);
         }
     } else if (lastOsd_ == "rec_countdown") {
-        int tot = std::max(1, hub.recorder.countdownTotal());
         int left = hub.recorder.countdownLeft();
+        float prog = recCountdownRing_.valuef();
         std::string lbl = "Recording";
         std::string numStr = std::to_string(left);
         TextStyle lSt{T.fontFamily, T.px(13), FontWeight::DemiBold};
@@ -501,9 +504,8 @@ void IslandWindow::renderOsdView(GlRenderer& gl, TextRenderer& tr, IconCache& ic
         float ringD = T.pxf(20), sp = T.pxf(10);
         float totalW = ringD + sp + static_cast<float>(lw) + sp + static_cast<float>(nw);
         float rx = (bw - evenCeil(totalW)) * 0.5f;
-        drawProgressRing(gl, rx + ringD * 0.5f, cy, ringD * 0.5f, T.pxf(2.4f),
-                         static_cast<float>(left) / static_cast<float>(tot),
-                         Theme::text, Color::rgba(1, 1, 1, 0.22f), false);
+        drawProgressRing(gl, rx + ringD * 0.5f, cy, ringD * 0.5f, T.pxf(2.5f),
+                         prog, Theme::text, Color::rgba(1, 1, 1, 0.22f), false);
         rx += ringD + sp;
         tr.drawTextVCentered(gl, lbl, rx, cy, lSt, Theme::text);
         rx += static_cast<float>(lw) + sp;

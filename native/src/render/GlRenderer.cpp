@@ -133,7 +133,7 @@ const char* kRectFS = R"(#version 300 es
 precision highp float;
 in vec2 vUV;
 in vec2 vScreenPos;
-uniform vec4 uRect;        // x, y, w, h
+uniform vec4 uBox;         // actual logical rect in screen px: x, y, w, h (quad is padded by 2px for AA)
 uniform float uRadius;
 uniform float uBorderW;
 uniform vec4 uFillColor;
@@ -165,36 +165,44 @@ float evalClipMask(vec2 sp) {
     float cr = (cp.y > 0.0) ? min(uClipBotRad, min(halfC.x, halfC.y)) : 0.0;
     vec2 q = abs(cp) - halfC + vec2(cr);
     float cd = min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - cr;
-    return smoothstep(0.6, -0.6, cd);
+    return smoothstep(0.5, -0.5, cd);
 }
 
 void main() {
     float clipA = evalClipMask(vScreenPos);
     if (clipA <= 0.001) discard;
 
-    vec2 halfSize = uRect.zw * 0.5;
-    vec2 p = (vUV - 0.5) * uRect.zw;
+    vec2 halfSize = uBox.zw * 0.5;
+    vec2 p = vScreenPos - (uBox.xy + halfSize);
     float d;
     if (uRadius < -0.5) {
-        d = sdIsoscelesUp(p, vec2(halfSize.x, uRect.w));
+        d = sdIsoscelesUp(p, vec2(halfSize.x, uBox.w));
     } else {
         float r = min(uRadius, min(halfSize.x, halfSize.y));
         d = sdRoundedBox(p, halfSize, r);
     }
 
-    float outerMask = smoothstep(0.65, -0.65, d);
+    float outerMask = smoothstep(0.5, -0.5, d);
     if (outerMask <= 0.001) discard;
 
-    vec4 col = uFillColor;
-    if (uBorderW > 0.01) {
-        float innerMask = smoothstep(0.65, -0.65, d + uBorderW);
-        float borderFactor = clamp(outerMask - innerMask, 0.0, 1.0);
-        col = mix(uFillColor, uBorderColor, borderFactor / max(outerMask, 0.0001));
+    // Premultiplied fill
+    float fillA = uFillColor.a * outerMask;
+    vec3 outRgb = uFillColor.rgb * fillA;
+    float outA = fillA;
+
+    // Premultiplied Porter-Duff source-over border on top of fill
+    if (uBorderW > 0.01 && uBorderColor.a > 0.001) {
+        float innerMask = smoothstep(0.5, -0.5, d + uBorderW);
+        float borderMask = clamp(outerMask - innerMask, 0.0, 1.0);
+        float bA = uBorderColor.a * borderMask;
+        outRgb = uBorderColor.rgb * bA + outRgb * (1.0 - bA);
+        outA = bA + outA * (1.0 - bA);
     }
 
-    float finalA = col.a * outerMask * clipA;
-    if (finalA <= 0.001) discard;
-    fragColor = vec4(col.rgb * finalA, finalA);
+    outRgb *= clipA;
+    outA *= clipA;
+    if (outA <= 0.001) discard;
+    fragColor = vec4(outRgb, outA);
 }
 )";
 
@@ -288,6 +296,83 @@ void main() {
 }
 )";
 
+// Analytical SDF shader for smooth progress rings (with round caps) and line segments
+const char* kRingFS = R"(#version 300 es
+precision highp float;
+in vec2 vUV;
+in vec2 vScreenPos;
+uniform int uMode;          // 0 = ring, 1 = line segment
+uniform vec4 uGeom;         // mode 0: (cx, cy, midR, halfStroke); mode 1: (x1, y1, x2, y2)
+uniform vec2 uArc;          // mode 0: (startRad, sweepRad); mode 1: (halfThick, 0)
+uniform vec4 uFillColor;
+uniform vec4 uTrackColor;
+uniform vec4 uClipRect;
+uniform float uClipBotRad;
+
+out vec4 fragColor;
+
+float evalClipMask(vec2 sp) {
+    vec2 halfC = uClipRect.zw * 0.5;
+    vec2 cp = sp - (uClipRect.xy + halfC);
+    float cr = (cp.y > 0.0) ? min(uClipBotRad, min(halfC.x, halfC.y)) : 0.0;
+    vec2 q = abs(cp) - halfC + vec2(cr);
+    float cd = min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - cr;
+    return smoothstep(0.6, -0.6, cd);
+}
+
+void main() {
+    float clipA = evalClipMask(vScreenPos);
+    if (clipA <= 0.001) discard;
+
+    if (uMode == 1) {
+        vec2 a = uGeom.xy;
+        vec2 b = uGeom.zw;
+        vec2 pa = vScreenPos - a;
+        vec2 ba = b - a;
+        float h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-6), 0.0, 1.0);
+        float d = length(pa - ba * h) - uArc.x;
+        float m = smoothstep(0.65, -0.65, d);
+        float alpha = uFillColor.a * m * clipA;
+        if (alpha <= 0.001) discard;
+        fragColor = vec4(uFillColor.rgb * alpha, alpha);
+        return;
+    }
+
+    vec2 p = vScreenPos - uGeom.xy;
+    float R = uGeom.z;
+    float hw = uGeom.w;
+    float dRing = abs(length(p) - R) - hw;
+    float trackM = smoothstep(0.65, -0.65, dRing);
+
+    float arcM = 0.0;
+    float sweep = uArc.y;
+    if (sweep >= 6.280) {
+        arcM = trackM;
+    } else if (sweep > 0.002) {
+        float startR = uArc.x;
+        float ang = mod(atan(p.y, p.x) - startR, 6.283185307);
+        float dArc;
+        if (ang <= sweep) {
+            dArc = dRing;
+        } else {
+            vec2 p0 = R * vec2(cos(startR), sin(startR));
+            vec2 p1 = R * vec2(cos(startR + sweep), sin(startR + sweep));
+            dArc = min(length(p - p0), length(p - p1)) - hw;
+        }
+        arcM = smoothstep(0.65, -0.65, dArc);
+    }
+
+    float tA = uTrackColor.a * trackM;
+    float fA = uFillColor.a * arcM;
+    vec3 outRgb = uFillColor.rgb * fA + uTrackColor.rgb * tA * (1.0 - fA);
+    float outA = fA + tA * (1.0 - fA);
+    outRgb *= clipA;
+    outA *= clipA;
+    if (outA <= 0.001) discard;
+    fragColor = vec4(outRgb, outA);
+}
+)";
+
 } // namespace
 
 GlRenderer::~GlRenderer() {
@@ -297,6 +382,7 @@ GlRenderer::~GlRenderer() {
     if (linearSampler_) glDeleteSamplers(1, &linearSampler_);
     if (notchProg_) glDeleteProgram(notchProg_);
     if (rectProg_) glDeleteProgram(rectProg_);
+    if (ringProg_) glDeleteProgram(ringProg_);
     if (texProg_) glDeleteProgram(texProg_);
     if (blurProg_) glDeleteProgram(blurProg_);
     if (fboA_) glDeleteFramebuffers(1, &fboA_);
@@ -308,6 +394,7 @@ GlRenderer::~GlRenderer() {
 bool GlRenderer::init() {
     notchProg_ = linkProgram(kQuadVS, kNotchFS);
     rectProg_  = linkProgram(kQuadVS, kRectFS);
+    ringProg_  = linkProgram(kQuadVS, kRingFS);
     texProg_   = linkProgram(kQuadVS, kTexFS);
     blurProg_  = linkProgram(kQuadVS, kBlurFS);
 
@@ -499,10 +586,14 @@ void GlRenderer::drawRoundedRect(float x, float y, float w, float h,
     float sbw = borderWidth * tr.sx;
 
     const ClipBox& clip = clipStack_.back();
-    if (sx + sw < clip.x || sx > clip.x + clip.w || sy + sh < clip.y || sy > clip.y + clip.h) return;
+    constexpr float kAaPad = 2.0f;
+    if (sx + sw + kAaPad < clip.x || sx - kAaPad > clip.x + clip.w ||
+        sy + sh + kAaPad < clip.y || sy - kAaPad > clip.y + clip.h) return;
 
     glUseProgram(rectProg_);
-    glUniform4f(glGetUniformLocation(rectProg_, "uRect"), sx, sy, sw, sh);
+    glUniform4f(glGetUniformLocation(rectProg_, "uRect"),
+                sx - kAaPad, sy - kAaPad, sw + kAaPad * 2.0f, sh + kAaPad * 2.0f);
+    glUniform4f(glGetUniformLocation(rectProg_, "uBox"), sx, sy, sw, sh);
     glUniform2f(glGetUniformLocation(rectProg_, "uViewport"),
                 static_cast<float>(activeTargetW_), static_cast<float>(activeTargetH_));
     glUniform1f(glGetUniformLocation(rectProg_, "uRadius"), sr);
@@ -521,6 +612,80 @@ void GlRenderer::drawRoundedRect(float x, float y, float w, float h,
 void GlRenderer::drawUpTriangle(float cx, float topY, float halfW, float h, const Color& fillColor) {
     if (halfW <= 0.0f || h <= 0.0f) return;
     drawRoundedRect(cx - halfW, topY, halfW * 2.0f, h, -1.0f, fillColor);
+}
+
+void GlRenderer::drawProgressRing(float cx, float cy, float radius, float strokeW,
+                                  float startDeg, float sweepDeg,
+                                  const Color& fillColor, const Color& trackColor) {
+    const Transform2D& tr = transformStack_.back();
+    if (tr.alpha <= 0.001f || radius <= 0.5f || strokeW <= 0.2f) return;
+
+    float scx, scy;
+    tr.applyPoint(cx, cy, scx, scy);
+    float sr = radius * tr.sx;
+    float ssw = strokeW * tr.sx;
+    float midR = std::max(0.5f, sr - ssw * 0.5f);
+    float pad = sr + 2.0f;
+
+    const ClipBox& clip = clipStack_.back();
+    if (scx + pad < clip.x || scx - pad > clip.x + clip.w ||
+        scy + pad < clip.y || scy - pad > clip.y + clip.h) return;
+
+    constexpr float kDegToRad = 0.017453292519943295f;
+    float startRad = startDeg * kDegToRad;
+    float sweepRad = std::clamp(sweepDeg, 0.0f, 360.0f) * kDegToRad;
+
+    glUseProgram(ringProg_);
+    glUniform4f(glGetUniformLocation(ringProg_, "uRect"), scx - pad, scy - pad, pad * 2.0f, pad * 2.0f);
+    glUniform2f(glGetUniformLocation(ringProg_, "uViewport"),
+                static_cast<float>(activeTargetW_), static_cast<float>(activeTargetH_));
+    glUniform1i(glGetUniformLocation(ringProg_, "uMode"), 0);
+    glUniform4f(glGetUniformLocation(ringProg_, "uGeom"), scx, scy, midR, ssw * 0.5f);
+    glUniform2f(glGetUniformLocation(ringProg_, "uArc"), startRad, sweepRad);
+    glUniform4f(glGetUniformLocation(ringProg_, "uFillColor"),
+                fillColor.r, fillColor.g, fillColor.b, fillColor.a * tr.alpha);
+    glUniform4f(glGetUniformLocation(ringProg_, "uTrackColor"),
+                trackColor.r, trackColor.g, trackColor.b, trackColor.a * tr.alpha);
+    glUniform4f(glGetUniformLocation(ringProg_, "uClipRect"), clip.x, clip.y, clip.w, clip.h);
+    glUniform1f(glGetUniformLocation(ringProg_, "uClipBotRad"), clip.bottomRadius);
+
+    glBindVertexArray(vao_);
+    glDrawArrays(GL_TRIANGLES, 0, 6);
+}
+
+void GlRenderer::drawLineSegment(float x1, float y1, float x2, float y2,
+                                 float thickness, const Color& color) {
+    const Transform2D& tr = transformStack_.back();
+    if (tr.alpha <= 0.001f || color.a <= 0.001f || thickness <= 0.2f) return;
+
+    float sx1, sy1, sx2, sy2;
+    tr.applyPoint(x1, y1, sx1, sy1);
+    tr.applyPoint(x2, y2, sx2, sy2);
+    float halfT = thickness * 0.5f * tr.sx;
+    float pad = halfT + 2.0f;
+    float minX = std::min(sx1, sx2) - pad;
+    float minY = std::min(sy1, sy2) - pad;
+    float maxX = std::max(sx1, sx2) + pad;
+    float maxY = std::max(sy1, sy2) + pad;
+
+    const ClipBox& clip = clipStack_.back();
+    if (maxX < clip.x || minX > clip.x + clip.w || maxY < clip.y || minY > clip.y + clip.h) return;
+
+    glUseProgram(ringProg_);
+    glUniform4f(glGetUniformLocation(ringProg_, "uRect"), minX, minY, maxX - minX, maxY - minY);
+    glUniform2f(glGetUniformLocation(ringProg_, "uViewport"),
+                static_cast<float>(activeTargetW_), static_cast<float>(activeTargetH_));
+    glUniform1i(glGetUniformLocation(ringProg_, "uMode"), 1);
+    glUniform4f(glGetUniformLocation(ringProg_, "uGeom"), sx1, sy1, sx2, sy2);
+    glUniform2f(glGetUniformLocation(ringProg_, "uArc"), halfT, 0.0f);
+    glUniform4f(glGetUniformLocation(ringProg_, "uFillColor"),
+                color.r, color.g, color.b, color.a * tr.alpha);
+    glUniform4f(glGetUniformLocation(ringProg_, "uTrackColor"), 0.0f, 0.0f, 0.0f, 0.0f);
+    glUniform4f(glGetUniformLocation(ringProg_, "uClipRect"), clip.x, clip.y, clip.w, clip.h);
+    glUniform1f(glGetUniformLocation(ringProg_, "uClipBotRad"), clip.bottomRadius);
+
+    glBindVertexArray(vao_);
+    glDrawArrays(GL_TRIANGLES, 0, 6);
 }
 
 void GlRenderer::drawTexture(GLuint texId, float x, float y, float w, float h,

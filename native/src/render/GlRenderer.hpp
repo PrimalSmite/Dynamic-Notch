@@ -65,6 +65,15 @@ public:
     // 2b. Anti-aliased upward isosceles triangle (for TimerPanel ruler pointer)
     void drawUpTriangle(float cx, float topY, float halfW, float h, const Color& fillColor);
 
+    // 2c. Analytical SDF circular progress ring (smooth round-capped arc + track in 1 draw call)
+    void drawProgressRing(float cx, float cy, float radius, float strokeW,
+                          float startDeg, float sweepDeg,
+                          const Color& fillColor, const Color& trackColor);
+
+    // 2d. Analytical SDF anti-aliased rounded line segment (for clock/timer hands)
+    void drawLineSegment(float x1, float y1, float x2, float y2,
+                         float thickness, const Color& color);
+
     // 3. Textured quad (for PangoCairo text/icons and Cairo canvas surfaces)
     //    with optional rounded corner clipping mask, 1:1 screen-space pixel snapping,
     //    and light-on-dark gamma-corrected glyph coverage (`isGlyph = true`).
@@ -97,6 +106,7 @@ private:
 
     GLuint notchProg_ = 0;
     GLuint rectProg_ = 0;
+    GLuint ringProg_ = 0;
     GLuint texProg_ = 0;
     GLuint blurProg_ = 0;
 

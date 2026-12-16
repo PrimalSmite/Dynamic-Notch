@@ -12,27 +12,13 @@ using namespace island_detail;
 void IslandWindow::drawProgressRing(GlRenderer& gl, float cx, float cy, float radius, float strokeW,
                                     float progress, const Color& fillCol, const Color& trackCol,
                                     bool indeterminate) {
-    gl.drawRoundedRect(cx - radius, cy - radius, radius * 2.0f, radius * 2.0f, radius,
-                       Color(0, 0, 0, 0), strokeW, trackCol);
-
     float startDeg = -90.0f;
     float sweepDeg = 360.0f * std::clamp(progress, 0.0f, 1.0f);
     if (indeterminate) {
         startDeg = -90.0f + static_cast<float>(std::fmod(osdAnimPhaseMs_ * 0.32, 360.0));
         sweepDeg = 115.0f;
     }
-    if (sweepDeg <= 1.0f) return;
-
-    float arcR = std::max(1.0f, radius - strokeW * 0.5f);
-    float dotR = strokeW * 0.55f;
-    int steps = std::max(6, static_cast<int>(std::ceil((sweepDeg / 360.0f) * 34.0f)));
-    for (int i = 0; i <= steps; ++i) {
-        float deg = startDeg + sweepDeg * (static_cast<float>(i) / static_cast<float>(steps));
-        float rad = deg * 0.0174532925f;
-        float px = cx + arcR * std::cos(rad);
-        float py = cy + arcR * std::sin(rad);
-        gl.drawRoundedRect(px - dotR, py - dotR, dotR * 2.0f, dotR * 2.0f, dotR, fillCol);
-    }
+    gl.drawProgressRing(cx, cy, radius, strokeW, startDeg, sweepDeg, fillCol, trackCol);
 }
 
 float IslandWindow::measureLiveSlot(TextRenderer& tr, const std::string& kind,
@@ -246,11 +232,10 @@ void IslandWindow::drawLiveSlot(GlRenderer& gl, TextRenderer& tr, IconCache& ico
             float ang = (-90.0f + (hub.timers.mode() == "stopwatch"
                         ? static_cast<float>((hub.timers.elapsedSec() % 60) * 6)
                         : prog * 360.0f)) * 0.0174532925f;
-            float hx = contentCx + std::cos(ang) * T.pxf(3.6f);
-            float hy = cy + std::sin(ang) * T.pxf(3.6f);
-            float hd = T.pxf(1.6f);
-            gl.drawRoundedRect(hx - hd * 0.5f, hy - hd * 0.5f, hd, hd, hd * 0.5f, Theme::orange);
-            float cd = T.pxf(2.8f);
+            float hx = contentCx + std::cos(ang) * T.pxf(3.8f);
+            float hy = cy + std::sin(ang) * T.pxf(3.8f);
+            gl.drawLineSegment(contentCx, cy, hx, hy, T.pxf(1.4f), Theme::orange);
+            float cd = T.pxf(2.4f);
             gl.drawRoundedRect(contentCx - cd * 0.5f, cy - cd * 0.5f, cd, cd, cd * 0.5f, Theme::orange);
         } else {
             TextStyle st{T.fontFamily, T.px(12), FontWeight::DemiBold, true};
