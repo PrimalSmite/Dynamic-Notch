@@ -240,7 +240,10 @@ std::vector<const ClipboardEntry*> ClipboardService::search(const std::string& q
     return out;
 }
 
-void ClipboardService::copyEntry(const std::string& id) {
+void ClipboardService::copyEntry(const std::string& idRef) {
+    // Copy by value up front: callers may pass a reference into entries_ (e.g. search() result),
+    // which promoteLocal() moves/erases before we spawn cliphist decode.
+    std::string id = idRef;
     if (!cliphistAvailable_ || !isDigits(id)) return;
 
     const ClipboardEntry* found = nullptr;
@@ -268,7 +271,7 @@ void ClipboardService::copyEntry(const std::string& id) {
     promoteLocal(id);
     if (onCopied) onCopied();
 
-    proc::spawnDetachedSh("printf '%s' \"$1\" | cliphist decode | wl-copy", {id});
+    proc::spawnDetachedSh("cliphist decode \"$1\" | wl-copy", {id});
 
     if (loop_) {
         if (promoteTimerId_) loop_->cancelTimer(promoteTimerId_);
@@ -313,7 +316,9 @@ void ClipboardService::flushPromotion() {
     }
 }
 
-void ClipboardService::removeEntry(const std::string& id) {
+void ClipboardService::removeEntry(const std::string& idRef) {
+    // Copy by value: caller may pass a reference into entries_ which erase() invalidates.
+    std::string id = idRef;
     if (!cliphistAvailable_ || !isDigits(id)) return;
     auto it = std::remove_if(entries_.begin(), entries_.end(),
                              [&](const ClipboardEntry& e) { return e.id == id; });

@@ -60,9 +60,11 @@ add_executable(dynamic-notch
     src/services/SysTogglesService.cpp
     src/services/CpuProfileService.cpp
     src/services/ClipboardService.cpp
+    src/services/CallsService.cpp
     src/services/DevicesService.cpp
     src/services/FileSearchService.cpp
     src/services/TimersService.cpp
+    src/services/TrayService.cpp
     src/services/RecorderService.cpp
     src/services/SpectrumService.cpp
     src/services/WallpapersService.cpp
@@ -109,3 +111,17 @@ target_link_libraries(dynamic-notch PRIVATE
 target_compile_options(dynamic-notch PRIVATE
     -Wall -Wextra -Wno-unused-parameter -O2
 )
+
+option(DN_AUTO_INSTALL_LOCAL_BIN "Automatically copy built dynamic-notch binary to ~/.local/bin" ON)
+
+install(TARGETS dynamic-notch
+    RUNTIME DESTINATION "$ENV{HOME}/.local/bin"
+)
+
+if(DN_AUTO_INSTALL_LOCAL_BIN AND DEFINED ENV{HOME})
+    add_custom_command(TARGET dynamic-notch POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory "$ENV{HOME}/.local/bin"
+        COMMAND install -m 755 "$<TARGET_FILE:dynamic-notch>" "$ENV{HOME}/.local/bin/dynamic-notch"
+        COMMENT "Installing dynamic-notch to $ENV{HOME}/.local/bin/dynamic-notch"
+    )
+endif()

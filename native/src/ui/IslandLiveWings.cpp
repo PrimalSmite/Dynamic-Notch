@@ -28,7 +28,33 @@ float IslandWindow::measureLiveSlot(TextRenderer& tr, const std::string& kind,
     const auto& hub = ServiceHub::instance();
 
     float innerW = 0.0f;
-    if (kind == "media") {
+    if (kind == "call") {
+        bool ringing = hub.calls.ringing();
+        if (part == "left" || part == "compact") {
+            innerW = T.pxf(14);
+            if (!ringing) {
+                TextStyle st{T.fontFamily, T.px(12), FontWeight::Bold, true};
+                int tw = 0, th = 0;
+                tr.measureText(hub.calls.elapsedText(), st, tw, th);
+                innerW += T.pxf(5) + static_cast<float>(tw);
+            } else if (part == "compact" && !hub.calls.caller().empty()) {
+                TextStyle st{T.fontFamily, T.px(11), FontWeight::Bold, false, 0, T.px(56)};
+                int tw = 0, th = 0;
+                tr.measureText(hub.calls.caller(), st, tw, th);
+                innerW += T.pxf(5) + std::min(T.pxf(56), static_cast<float>(tw));
+            }
+        } else {
+            if (ringing) {
+                std::string nm = hub.calls.caller().empty() ? hub.calls.app() : hub.calls.caller();
+                TextStyle st{T.fontFamily, T.px(11), FontWeight::Bold, false, 0, T.px(82)};
+                int tw = 0, th = 0;
+                tr.measureText(nm, st, tw, th);
+                innerW = std::min(T.pxf(82), static_cast<float>(tw));
+            } else {
+                innerW = T.pxf(16);
+            }
+        }
+    } else if (kind == "media") {
         if (part == "left" || part == "compact") {
             innerW = T.pxf(20);
         } else {
@@ -137,7 +163,58 @@ void IslandWindow::drawLiveSlot(GlRenderer& gl, TextRenderer& tr, IconCache& ico
     float contentRight = (overflowCount > 0) ? (x + slotW - T.pxf(20)) : (x + slotW);
     float contentCx = (x + contentRight) * 0.5f;
 
-    if (kind == "media") {
+    if (kind == "call") {
+        bool ringing = hub.calls.ringing();
+        bool inCall = hub.calls.inCall();
+        bool muted = hub.calls.muted();
+        Color tint = (inCall && muted) ? Theme::red : Theme::green;
+        if (part == "left" || part == "compact") {
+            std::string ico = ringing ? "ring_volume" : (muted ? "mic_off" : "call");
+            float icoOp = ringing
+                ? (0.35f + 0.65f * (0.5f + 0.5f * std::sin(static_cast<float>(osdAnimPhaseMs_ / 650.0 * 3.14159))))
+                : 1.0f;
+            float icoW = T.pxf(14);
+            if (!ringing) {
+                std::string el = hub.calls.elapsedText();
+                TextStyle st{T.fontFamily, T.px(12), FontWeight::Bold, true};
+                int tw = 0, th = 0;
+                tr.measureText(el, st, tw, th);
+                float totalW = icoW + T.pxf(5) + static_cast<float>(tw);
+                float sx = contentCx - totalW * 0.5f;
+                tr.drawIcon(gl, ico, sx + icoW * 0.5f, cy, T.px(14), tint);
+                tr.drawTextVCentered(gl, el, sx + icoW + T.pxf(5), cy, st, tint);
+            } else if (part == "compact" && !hub.calls.caller().empty()) {
+                TextStyle st{T.fontFamily, T.px(11), FontWeight::Bold, false, 0, T.px(56)};
+                int tw = 0, th = 0;
+                tr.measureText(hub.calls.caller(), st, tw, th);
+                float cw2 = std::min(T.pxf(56), static_cast<float>(tw));
+                float totalW = icoW + T.pxf(5) + cw2;
+                float sx = contentCx - totalW * 0.5f;
+                tr.drawIcon(gl, ico, sx + icoW * 0.5f, cy, T.px(14), tint.mulAlpha(icoOp));
+                tr.drawTextVCentered(gl, hub.calls.caller(), sx + icoW + T.pxf(5), cy, st, Theme::green);
+            } else {
+                tr.drawIcon(gl, ico, contentCx, cy, T.px(14), tint.mulAlpha(icoOp));
+            }
+        } else {
+            if (ringing) {
+                std::string nm = hub.calls.caller().empty() ? hub.calls.app() : hub.calls.caller();
+                TextStyle st{T.fontFamily, T.px(11), FontWeight::Bold, false, 0, T.px(82)};
+                tr.drawTextCentered(gl, nm, contentCx, cy, st, Theme::green);
+            } else {
+                Color barCol = muted ? Theme::red : Theme::text;
+                float barW = T.pxf(2.2f);
+                float gapW = T.pxf(1.6f);
+                float totalW = 4.0f * barW + 3.0f * gapW;
+                float wx = contentCx - totalW * 0.5f;
+                for (int b = 0; b < 4; ++b) {
+                    float lvl = inCall ? hub.audio.callWaveLevel(b) : 0.0f;
+                    float bh2 = T.pxf(2.5f) + (T.pxf(12.0f) - T.pxf(2.5f)) * lvl;
+                    gl.drawRoundedRect(wx + b * (barW + gapW), cy - bh2 * 0.5f, barW, bh2,
+                                       barW * 0.5f, barCol);
+                }
+            }
+        }
+    } else if (kind == "media") {
         if (part == "left" || part == "compact") {
             float artS = T.pxf(20);
             float sc = mediaArtScale_.valuef();
@@ -353,7 +430,8 @@ void IslandWindow::handleWingClick(const std::string& kind, int button) {
     if (kind.empty()) return;
     auto& hub = ServiceHub::instance();
     if (button == BTN_LEFT) {
-        if (kind == "submap") hub.hyprland.resetSubmap();
+        if (kind == "call") hub.calls.expandIla();
+        else if (kind == "submap") hub.hyprland.resetSubmap();
         else if (kind == "recorder") openPanel("recorder");
         else if (kind == "timer") openPanel("timer");
         else if (kind == "media") openPanel("media");
@@ -361,7 +439,8 @@ void IslandWindow::handleWingClick(const std::string& kind, int button) {
         else if (kind == "thermal" || kind == "ipc") openPanel("sysmon");
         else if (kind == "modes") openPanel("settings");
     } else if (button == BTN_RIGHT) {
-        if (kind == "submap") hub.hyprland.resetSubmap();
+        if (kind == "call") hub.calls.toggleMute();
+        else if (kind == "submap") hub.hyprland.resetSubmap();
         else if (kind == "recorder") hub.recorder.stop();
         else if (kind == "timer") hub.timers.toggleStart();
         else if (kind == "media") hub.media.togglePlay();
@@ -373,7 +452,8 @@ void IslandWindow::handleWingClick(const std::string& kind, int button) {
             else if (hub.sysToggles.keepAwake()) hub.sysToggles.toggleKeepAwake();
         } else if (kind == "ipc") hub.live.clearTask("");
     } else if (button == BTN_MIDDLE) {
-        if (kind == "media") hub.media.nextTrack();
+        if (kind == "call") hub.calls.focusApp();
+        else if (kind == "media") hub.media.nextTrack();
         else if (kind == "timer") {
             if (hub.timers.mode() == "stopwatch") hub.timers.addLap();
             else hub.timers.reset();

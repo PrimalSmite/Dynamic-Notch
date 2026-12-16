@@ -31,6 +31,9 @@ public:
     // icon name (e.g. "firefox"), an absolute file path, or a file:// URL.
     GLuint getTexture(const std::string& iconNameOrPath, int targetPx);
 
+    // Uploads raw RGBA8888 pixels (e.g. StatusNotifierItem IconPixmap) and caches by key.
+    GLuint getOrUploadRgba(const std::string& cacheKey, int width, int height, const uint8_t* rgbaPixels);
+
     // Returns vibrant sampled accent color for a cached/resolvable album-art image (fallback Theme::green).
     Color getAccentColor(const std::string& iconNameOrPath);
 

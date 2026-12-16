@@ -11,6 +11,7 @@ export interface NotchCallAction {
 }
 
 const SOCKET_PATH = path.join(process.env.XDG_RUNTIME_DIR || "/tmp", "dynamic-notch-calls.sock");
+const NATIVE_IPC_SOCKET_PATH = path.join(process.env.XDG_RUNTIME_DIR || "/tmp", "dynamic-notch-native.sock");
 
 let server: net.Server | null = null;
 const actionQueue: NotchCallAction[] = [];
@@ -159,6 +160,41 @@ function findRunningQsPid(): Promise<string | null> {
     });
 }
 
+function sendNativeIpc(method: string, args: string[]): Promise<boolean> {
+    return new Promise(resolve => {
+        if (!fs.existsSync(NATIVE_IPC_SOCKET_PATH)) {
+            resolve(false);
+            return;
+        }
+        const useUnitSep =
+            method === "callIncoming" ||
+            method === "callActive" ||
+            method === "callUpdate" ||
+            method === "callEnd";
+        const payload =
+            (args.length > 0
+                ? `${method}${useUnitSep ? "\x1f" : " "}${args.join(useUnitSep ? "\x1f" : " ")}`
+                : method) + "\n";
+
+        let settled = false;
+        const done = (ok: boolean) => {
+            if (settled) return;
+            settled = true;
+            resolve(ok);
+        };
+
+        const sock = net.createConnection(NATIVE_IPC_SOCKET_PATH, () => {
+            sock.end(payload);
+        });
+        sock.setTimeout(1000, () => {
+            sock.destroy();
+            done(false);
+        });
+        sock.on("close", () => done(true));
+        sock.on("error", () => done(false));
+    });
+}
+
 export async function sendIpc(
     _: IpcMainInvokeEvent,
     qsPath: string,
@@ -167,6 +203,10 @@ export async function sendIpc(
 ): Promise<{ ok: boolean; error?: string }> {
     const cleanPath = (qsPath || "").trim();
     const safeArgs = (args || []).map(a => String(a ?? ""));
+
+    if (await sendNativeIpc(method, safeArgs)) {
+        return { ok: true };
+    }
 
     let cmdArgs: string[];
     if (cleanPath.length > 0) {

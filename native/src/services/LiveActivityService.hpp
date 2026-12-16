@@ -37,6 +37,7 @@ public:
 
     // Priority queue query (exact order & pref gates matching services/LiveActivity.qml)
     struct ActiveInputs {
+        bool callActive = false;
         bool recorderActive = false;
         bool submapActive = false;
         bool hasPlayer = false;

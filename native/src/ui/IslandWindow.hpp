@@ -6,6 +6,8 @@
 #include "../render/GlRenderer.hpp"
 #include "../render/IconCache.hpp"
 #include "../render/TextRenderer.hpp"
+#include "../services/Calculator.hpp"
+#include "../services/TrayService.hpp"
 #include "Components.hpp"
 #include "Panels.hpp"
 #include <string>
@@ -37,9 +39,11 @@ public:
 
     std::string mode() const;
     bool wantsExclusiveKeyboard() const {
+        if (dragSessionActive_) return false;
         std::string m = mode();
         return (m == "dashboard" || m == "panel");
     }
+    bool isDragSessionActive() const { return dragSessionActive_; }
 
     // Input region in logical screen coordinates (for wl_surface_set_input_region)
     void getInputRegion(int screenW, int screenH, int& outX, int& outY, int& outW, int& outH) const;
@@ -54,6 +58,12 @@ public:
     void onPointerButton(float sx, float sy, int button, bool pressed);
     void onPointerAxis(float sx, float sy, float deltaY);
     void onKeyPress(uint32_t keysym, uint32_t modifiers, const std::string& utf8);
+
+    // Wayland Drag & Drop lifecycle (matches Island.qml beginDragOpenLauncher/endDragSession)
+    void onDragEnter();
+    void onDragMotion();
+    void onDragLeave();
+    void onDragDrop(bool accepted);
 
 private:
     void computeLayoutTargets(TextRenderer& tr);
@@ -72,6 +82,9 @@ private:
     void renderHomeView(GlRenderer& gl, TextRenderer& tr, IconCache& icons, float bw, float bh);
     void renderOsdView(GlRenderer& gl, TextRenderer& tr, IconCache& icons, float bw, float bh);
     void renderPanelView(GlRenderer& gl, TextRenderer& tr, IconCache& icons, float bw, float bh);
+    void renderTrayMenu(GlRenderer& gl, TextRenderer& tr, int screenW, int screenH);
+    void openTrayMenu(size_t itemIdx, float anchorScreenX, float anchorScreenY);
+    void closeTrayMenu();
 
     std::string monitorName_;
 
@@ -91,6 +104,9 @@ private:
     double collapseTimerMs_ = 0.0;
     double unloadTimerMs_ = 0.0;
     double overshootResetMs_ = 0.0;
+    double dragExitTimerMs_ = 0.0;
+    bool dragSessionActive_ = false;
+    bool openedForDrag_ = false;
 
     // ── Elastic Overshoot Impulse (Island.qml lines 750-773) ──
     double volStretchW_ = 0.0;
@@ -122,6 +138,7 @@ private:
     float wthCompactW_ = 0.0f, wthDashW_ = 0.0f, wthRowW_ = 0.0f;
     float notifCompactW_ = 0.0f, notifDashW_ = 0.0f;
     float kbCompactW_ = 0.0f, kbDashW_ = 0.0f, kbTxtW_ = 0.0f;
+    float trayDashW_ = 0.0f;
     float compactW_ = 260.0f;
     float layoutOsdW_ = 260.0f;
     float dashW_ = 460.0f;
@@ -165,6 +182,28 @@ private:
     bool medHovered_ = false, medPressed_ = false;
     bool notifHovered_ = false, notifPressed_ = false;
     bool kbHovered_ = false, kbPressed_ = false;
+
+    // ── System Tray (Dashboard Row 1 + DBusMenu Popup) ──
+    std::vector<Rect> trayBtnHits_;
+    std::vector<SpringValue> trayBtnScales_;
+    int trayHoveredIdx_ = -1;
+    int trayPressedIdx_ = -1;
+
+    bool trayMenuOpen_ = false;
+    size_t trayMenuItemIdx_ = 0;
+    std::vector<TrayMenuEntry> trayMenuEntries_;
+    float trayMenuAnchorX_ = 0.0f;
+    float trayMenuAnchorY_ = 0.0f;
+    Rect trayMenuRect_;
+    int trayMenuHoveredIdx_ = -1;
+    float trayMenuScrollPx_ = 0.0f;
+    struct TrayMenuRowHit {
+        int32_t id = 0;
+        bool enabled = true;
+        int entryIndex = 0;
+        Rect rect;
+    };
+    std::vector<TrayMenuRowHit> trayMenuRowHits_;
 
     // ── Row 2: Dock Bar ──
     std::vector<StripButtonWidget> dockButtons_;

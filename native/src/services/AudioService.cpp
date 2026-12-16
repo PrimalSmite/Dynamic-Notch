@@ -20,6 +20,8 @@ AudioService::~AudioService() {
 void AudioService::shutdown() {
     if (mainloop_) {
         pa_threaded_mainloop_lock(mainloop_);
+        stopCallInStreamLocked();
+        stopCallOutStreamLocked();
         if (context_) {
             pa_context_set_state_callback(context_, nullptr, nullptr);
             pa_context_set_subscribe_callback(context_, nullptr, nullptr);
@@ -126,6 +128,8 @@ void AudioService::scheduleRefreshLocked(bool allowOsd) {
     stagingSinks_.clear();
     stagingStreams_.clear();
     stagingMicInUse_ = false;
+    stagingCallSinkInputIdx_ = PA_INVALID_INDEX;
+    stagingCallSinkInputScore_ = -1;
     pendingOps_ = 5;
 
     if (auto* op = pa_context_get_server_info(context_, onServerInfo, this)) pa_operation_unref(op);
@@ -214,12 +218,34 @@ void AudioService::onSinkInputList(pa_context* /*ctx*/, const pa_sink_input_info
     st.index = info->index;
     const char* appName = info->proplist ? pa_proplist_gets(info->proplist, PA_PROP_APPLICATION_NAME) : nullptr;
     const char* mediaName = info->proplist ? pa_proplist_gets(info->proplist, PA_PROP_MEDIA_NAME) : nullptr;
+    const char* procBin = info->proplist ? pa_proplist_gets(info->proplist, PA_PROP_APPLICATION_PROCESS_BINARY) : nullptr;
     st.name = (appName && appName[0]) ? appName : (info->name ? info->name : "Audio Stream");
     st.sub = (mediaName && mediaName[0]) ? mediaName : "";
     st.icon = "music_note";
     pa_volume_t avg = pa_cvolume_avg(&info->volume);
     st.volume = std::clamp(static_cast<double>(avg) / static_cast<double>(PA_VOLUME_NORM), 0.0, 1.5);
     st.muted = (info->mute != 0);
+
+    // Detect Discord / call app incoming voice playback stream
+    std::string combined = lowerCopy(st.name + " " + st.sub + " " + (procBin ? procBin : ""));
+    bool isDiscordOrHint =
+        combined.find("discord") != std::string::npos ||
+        combined.find("vesktop") != std::string::npos ||
+        combined.find("vencord") != std::string::npos ||
+        combined.find("webrtc") != std::string::npos ||
+        (!self->callAppHint_.empty() && combined.find(self->callAppHint_) != std::string::npos);
+    if (isDiscordOrHint) {
+        int score = 10;
+        if (combined.find("webrtc") != std::string::npos || combined.find("voice") != std::string::npos) score += 20;
+        if (combined.find("discord") != std::string::npos || combined.find("vesktop") != std::string::npos) score += 10;
+        if (info->corked == 0) score += 5;
+        if (info->mute == 0) score += 3;
+        if (score > self->stagingCallSinkInputScore_) {
+            self->stagingCallSinkInputScore_ = score;
+            self->stagingCallSinkInputIdx_ = info->index;
+        }
+    }
+
     self->stagingStreams_.push_back(std::move(st));
 }
 
@@ -231,9 +257,11 @@ void AudioService::onSourceOutputList(pa_context* /*ctx*/, const pa_source_outpu
         return;
     }
     if (!info) return;
-    // Ignore monitor/peak-detect streams
+    // Ignore monitor/peak-detect streams (including our own Dynamic Notch call voice monitor)
     const char* appId = info->proplist ? pa_proplist_gets(info->proplist, PA_PROP_APPLICATION_ID) : nullptr;
+    const char* appName = info->proplist ? pa_proplist_gets(info->proplist, PA_PROP_APPLICATION_NAME) : nullptr;
     if (appId && std::string(appId) == "org.PulseAudio.pavucontrol") return;
+    if (appName && std::string(appName) == "Dynamic Notch") return;
     if (info->corked == 0) {
         self->stagingMicInUse_ = true;
     }
@@ -251,6 +279,9 @@ void AudioService::finishRefreshIfReadyLocked() {
             stagingMuted_ = s.muted;
         }
     }
+
+    // Keep lazy Discord call voice peak-detect monitors synced with live sink-input / default source
+    syncCallStreamsLocked();
 
     Snapshot snap;
     snap.defaultSinkName = stagingDefaultSink_;
@@ -411,6 +442,210 @@ void AudioService::toggleStreamMute(uint32_t streamIndex) {
         pa_operation_unref(op);
     }
     pa_threaded_mainloop_unlock(mainloop_);
+}
+
+// ───────────────────────── Lazy Discord Call Voice Peak Monitor ─────────────────────────
+
+static float extractPeakFromStream(pa_stream* s) {
+    float maxAbs = 0.0f;
+    while (pa_stream_readable_size(s) > 0) {
+        const void* data = nullptr;
+        size_t nbytes = 0;
+        if (pa_stream_peek(s, &data, &nbytes) < 0) break;
+        if (data && nbytes >= sizeof(float)) {
+            const float* samples = static_cast<const float*>(data);
+            size_t count = nbytes / sizeof(float);
+            for (size_t i = 0; i < count; ++i) {
+                float a = std::abs(samples[i]);
+                if (std::isfinite(a) && a > maxAbs) maxAbs = a;
+            }
+        }
+        if (nbytes > 0) pa_stream_drop(s);
+        else break;
+    }
+    // Soft noise gate + speech dynamics curve
+    if (maxAbs < 0.015f) return 0.0f;
+    float boosted = std::clamp((maxAbs - 0.012f) * 2.6f, 0.0f, 1.0f);
+    return std::clamp(std::pow(boosted, 0.72f), 0.0f, 1.0f);
+}
+
+void AudioService::onCallInRead(pa_stream* s, size_t /*nbytes*/, void* userdata) {
+    auto* self = static_cast<AudioService*>(userdata);
+    float peak = extractPeakFromStream(s);
+    float prev = self->callInPeak_.exchange(peak, std::memory_order_relaxed);
+    if ((peak > 0.01f || prev > 0.01f) && self->loop_) {
+        uint64_t nowMs = EventLoop::monotonicNs() / 1000000ULL;
+        uint64_t last = self->lastCallWakeMs_.load(std::memory_order_relaxed);
+        if (nowMs >= last + 32 && self->lastCallWakeMs_.compare_exchange_strong(last, nowMs)) {
+            self->loop_->post([self]() {
+                if (self->onChanged) self->onChanged();
+            });
+        }
+    }
+}
+
+void AudioService::onCallOutRead(pa_stream* s, size_t /*nbytes*/, void* userdata) {
+    auto* self = static_cast<AudioService*>(userdata);
+    float peak = extractPeakFromStream(s);
+    float prev = self->callOutPeak_.exchange(peak, std::memory_order_relaxed);
+    if ((peak > 0.01f || prev > 0.01f) && self->loop_) {
+        uint64_t nowMs = EventLoop::monotonicNs() / 1000000ULL;
+        uint64_t last = self->lastCallWakeMs_.load(std::memory_order_relaxed);
+        if (nowMs >= last + 32 && self->lastCallWakeMs_.compare_exchange_strong(last, nowMs)) {
+            self->loop_->post([self]() {
+                if (self->onChanged) self->onChanged();
+            });
+        }
+    }
+}
+
+void AudioService::stopCallInStreamLocked() {
+    if (callInStream_) {
+        pa_stream_set_read_callback(callInStream_, nullptr, nullptr);
+        pa_stream_disconnect(callInStream_);
+        pa_stream_unref(callInStream_);
+        callInStream_ = nullptr;
+    }
+    attachedCallSinkInputIdx_ = PA_INVALID_INDEX;
+    callInPeak_.store(0.0f, std::memory_order_relaxed);
+}
+
+void AudioService::stopCallOutStreamLocked() {
+    if (callOutStream_) {
+        pa_stream_set_read_callback(callOutStream_, nullptr, nullptr);
+        pa_stream_disconnect(callOutStream_);
+        pa_stream_unref(callOutStream_);
+        callOutStream_ = nullptr;
+    }
+    attachedCallSourceName_.clear();
+    callOutPeak_.store(0.0f, std::memory_order_relaxed);
+}
+
+void AudioService::syncCallStreamsLocked() {
+    if (!context_ || !ready_ || !callMonitorWanted_) {
+        stopCallInStreamLocked();
+        stopCallOutStreamLocked();
+        return;
+    }
+
+    const pa_sample_spec spec { PA_SAMPLE_FLOAT32NE, 25, 1 };
+    pa_buffer_attr attr {};
+    attr.maxlength = static_cast<uint32_t>(-1);
+    attr.fragsize = sizeof(float);
+
+    // 1. Incoming Discord voice playback stream monitor
+    if (callMonitorIn_ && stagingCallSinkInputIdx_ != PA_INVALID_INDEX) {
+        if (!callInStream_ || attachedCallSinkInputIdx_ != stagingCallSinkInputIdx_) {
+            stopCallInStreamLocked();
+            callInStream_ = pa_stream_new(context_, "Dynamic Notch Call In", &spec, nullptr);
+            if (callInStream_) {
+                pa_stream_set_monitor_stream(callInStream_, stagingCallSinkInputIdx_);
+                pa_stream_set_read_callback(callInStream_, onCallInRead, this);
+                auto flags = static_cast<pa_stream_flags_t>(
+                    PA_STREAM_PEAK_DETECT | PA_STREAM_ADJUST_LATENCY |
+                    PA_STREAM_DONT_MOVE | PA_STREAM_DONT_INHIBIT_AUTO_SUSPEND);
+                if (pa_stream_connect_record(callInStream_, nullptr, &attr, flags) == 0) {
+                    attachedCallSinkInputIdx_ = stagingCallSinkInputIdx_;
+                } else {
+                    stopCallInStreamLocked();
+                }
+            }
+        }
+    } else {
+        stopCallInStreamLocked();
+    }
+
+    // 2. Outgoing microphone voice stream monitor
+    if (callMonitorOut_ && !stagingMicMuted_) {
+        if (!callOutStream_ || attachedCallSourceName_ != stagingDefaultSource_) {
+            stopCallOutStreamLocked();
+            callOutStream_ = pa_stream_new(context_, "Dynamic Notch Call Out", &spec, nullptr);
+            if (callOutStream_) {
+                pa_stream_set_read_callback(callOutStream_, onCallOutRead, this);
+                auto flags = static_cast<pa_stream_flags_t>(
+                    PA_STREAM_PEAK_DETECT | PA_STREAM_ADJUST_LATENCY |
+                    PA_STREAM_DONT_INHIBIT_AUTO_SUSPEND);
+                const char* srcDev = stagingDefaultSource_.empty() ? nullptr : stagingDefaultSource_.c_str();
+                if (pa_stream_connect_record(callOutStream_, srcDev, &attr, flags) == 0) {
+                    attachedCallSourceName_ = stagingDefaultSource_;
+                } else {
+                    stopCallOutStreamLocked();
+                }
+            }
+        }
+    } else {
+        stopCallOutStreamLocked();
+    }
+}
+
+void AudioService::setCallMonitorWanted(const void* consumer, bool wanted, bool monitorIncoming,
+                                        bool monitorOutgoing, const std::string& appHint) {
+    if (wanted) callMonitorConsumers_.insert(consumer);
+    else callMonitorConsumers_.erase(consumer);
+
+    bool nextWanted = !callMonitorConsumers_.empty();
+    std::string nextHint = lowerCopy(appHint);
+    if (nextHint.empty()) nextHint = "discord";
+
+    if (nextWanted == callMonitorWanted_ &&
+        monitorIncoming == callMonitorIn_ &&
+        monitorOutgoing == callMonitorOut_ &&
+        nextHint == callAppHint_) {
+        return;
+    }
+
+    callMonitorWanted_ = nextWanted;
+    callMonitorIn_ = monitorIncoming;
+    callMonitorOut_ = monitorOutgoing;
+    callAppHint_ = nextHint;
+
+    if (!mainloop_ || !context_ || !ready_) return;
+    pa_threaded_mainloop_lock(mainloop_);
+    syncCallStreamsLocked();
+    pa_threaded_mainloop_unlock(mainloop_);
+}
+
+bool AudioService::updateCallWaveSmoothing(double dtMs) {
+    float dt = static_cast<float>(std::clamp(dtMs, 0.0, 50.0) / 1000.0);
+    float inP = (callMonitorWanted_ && callMonitorIn_) ? callInPeak_.load(std::memory_order_relaxed) : 0.0f;
+    float outP = (callMonitorWanted_ && callMonitorOut_) ? callOutPeak_.load(std::memory_order_relaxed) : 0.0f;
+    float energy = std::max(inP, outP);
+
+    if (energy > 0.01f) {
+        callWavePhaseMs_ = std::fmod(callWavePhaseMs_ + dtMs, 60000.0);
+    }
+
+    // 4-bar voice wave: outer/inner formant weights modulated by live incoming vs outgoing energy
+    static constexpr float kBaseWeight[4] = {0.62f, 1.00f, 0.92f, 0.58f};
+    static constexpr float kPhase[4] = {0.0f, 1.4f, 2.7f, 4.1f};
+    static constexpr float kSpeed[4] = {150.0f, 115.0f, 135.0f, 165.0f};
+
+    bool moving = false;
+    for (int i = 0; i < 4; ++i) {
+        float mod = 0.72f + 0.28f * std::sin(static_cast<float>(callWavePhaseMs_ / kSpeed[i]) + kPhase[i]);
+        // Slight directional bias: left bars lean toward outgoing mic, right bars toward incoming voice
+        float barEnergy = (i < 2) ? std::max(outP, inP * 0.88f) : std::max(inP, outP * 0.88f);
+        float tgt = std::clamp(barEnergy * kBaseWeight[i] * mod, 0.0f, 1.0f);
+        if (tgt < 0.01f) tgt = 0.0f;
+
+        float cur = callBarLevels_[static_cast<size_t>(i)];
+        float rate = (tgt > cur) ? 32.0f : 14.0f; // snappy speech attack, natural decay
+        float k = 1.0f - std::exp(-rate * dt);
+        float next = cur + (tgt - cur) * k;
+        if (std::abs(next - tgt) < 0.004f) {
+            next = tgt;
+        } else {
+            moving = true;
+        }
+        callBarLevels_[static_cast<size_t>(i)] = next;
+    }
+
+    return moving || energy > 0.01f;
+}
+
+float AudioService::callWaveLevel(int band) const {
+    if (band < 0 || band >= 4) return 0.0f;
+    return std::clamp(callBarLevels_[static_cast<size_t>(band)], 0.0f, 1.0f);
 }
 
 } // namespace dn

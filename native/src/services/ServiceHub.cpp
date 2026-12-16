@@ -24,7 +24,10 @@ void ServiceHub::init(EventLoop& loop) {
         if (onStateChanged) onStateChanged();
     };
     prefs.init(&loop);
-    apps.init(prefs);
+    apps.onChanged = [this]() {
+        if (onStateChanged) onStateChanged();
+    };
+    apps.init(loop, prefs);
 
     live.onChanged = [this]() {
         if (onStateChanged) onStateChanged();
@@ -114,6 +117,21 @@ void ServiceHub::init(EventLoop& loop) {
         if (onStateChanged) onStateChanged();
     };
     clipboard.init(loop);
+
+    // Discord / Vencord Call LA & ILA tracker + Unix socket bridge
+    calls.onChanged = [this]() {
+        if (onStateChanged) onStateChanged();
+    };
+    calls.onIncomingStarted = [this]() {
+        if (onShowOsd) onShowOsd("call", 0);
+    };
+    calls.onExpandRequested = [this]() {
+        if (onShowOsd) onShowOsd("call", 0);
+    };
+    calls.onCallEnded = [this]() {
+        if (onCancelOsd) onCancelOsd("call");
+    };
+    calls.init(loop);
 
     // Hotplug devices watcher (udevadm monitor: gamepad + USB drive)
     devices.onDeviceChanged = [this](const DeviceEvent& ev) {
@@ -251,6 +269,11 @@ void ServiceHub::init(EventLoop& loop) {
         };
         notifs.init(*dbusConn_);
 
+        tray.onChanged = [this]() {
+            if (onStateChanged) onStateChanged();
+        };
+        tray.init(*dbusConn_);
+
         auto pd = dbusConn_->getEventLoopPollData();
         dbusFd_ = pd.fd;
         if (dbusFd_ >= 0) {
@@ -295,6 +318,7 @@ void ServiceHub::shutdown() {
         loop_->removeFd(dbusFd_);
         dbusFd_ = -1;
     }
+    tray.shutdown();
     notifs.shutdown();
     media.shutdown();
     dbusConn_.reset();
@@ -304,6 +328,7 @@ void ServiceHub::shutdown() {
     spectrum.shutdown();
     timers.shutdown();
     devices.shutdown();
+    calls.shutdown();
     clipboard.shutdown();
     cpuProfile.shutdown();
     sysToggles.shutdown();
@@ -312,6 +337,7 @@ void ServiceHub::shutdown() {
     weather.shutdown();
     audio.shutdown();
     hyprland.shutdown();
+    apps.shutdown();
     prefs.shutdown();
     loop_ = nullptr;
 }

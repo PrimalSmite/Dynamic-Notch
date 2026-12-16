@@ -128,10 +128,37 @@ void IslandWindow::triggerVolOvershoot(int dir) {
     triggerImpulse(static_cast<float>(dir) * T.pxf(8), T.pxf(22), -T.pxf(3));
 }
 
+void IslandWindow::openTrayMenu(size_t itemIdx, float anchorScreenX, float anchorScreenY) {
+    auto& hub = ServiceHub::instance();
+    auto entries = hub.tray.fetchMenu(itemIdx);
+    if (entries.empty()) {
+        hub.tray.contextMenu(itemIdx, static_cast<int>(anchorScreenX), static_cast<int>(anchorScreenY));
+        return;
+    }
+    trayMenuOpen_ = true;
+    trayMenuItemIdx_ = itemIdx;
+    trayMenuEntries_ = std::move(entries);
+    trayMenuAnchorX_ = anchorScreenX;
+    trayMenuAnchorY_ = anchorScreenY;
+    trayMenuHoveredIdx_ = -1;
+    trayMenuScrollPx_ = 0.0f;
+    collapseTimerMs_ = 0.0;
+}
+
+void IslandWindow::closeTrayMenu() {
+    trayMenuOpen_ = false;
+    trayMenuEntries_.clear();
+    trayMenuRowHits_.clear();
+    trayMenuRect_ = Rect{};
+    trayMenuHoveredIdx_ = -1;
+    trayMenuScrollPx_ = 0.0f;
+}
+
 void IslandWindow::openPanel(const std::string& name) {
     if (std::find(validPanels_.begin(), validPanels_.end(), name) == validPanels_.end()) {
         return;
     }
+    closeTrayMenu();
     const auto& T = Theme::instance();
     osd_.clear();
     osdTimerMs_ = 0.0;
@@ -182,14 +209,56 @@ void IslandWindow::backToDashboard() {
 }
 
 void IslandWindow::collapse() {
+    closeTrayMenu();
     osd_.clear();
     osdTimerMs_ = 0.0;
     collapseTimerMs_ = 0.0;
+    dragExitTimerMs_ = 0.0;
+    dragSessionActive_ = false;
+    openedForDrag_ = false;
+    panels_.setLauncherDragHover(false);
     expanded_ = false;
     if (!panel_.empty()) {
         panels_.onPanelClosed(panel_);
         panel_.clear();
         unloadTimerMs_ = 280.0;
+    }
+}
+
+void IslandWindow::onDragEnter() {
+    dragExitTimerMs_ = 0.0;
+    if (!dragSessionActive_) {
+        dragSessionActive_ = true;
+        openedForDrag_ = (panel_ != "launcher");
+    }
+    if (panel_ != "launcher") {
+        openPanel("launcher");
+    }
+    panels_.setLauncherDragHover(true);
+}
+
+void IslandWindow::onDragMotion() {
+    dragExitTimerMs_ = 0.0;
+    if (dragSessionActive_) {
+        panels_.setLauncherDragHover(true);
+    }
+}
+
+void IslandWindow::onDragLeave() {
+    panels_.setLauncherDragHover(false);
+    if (dragSessionActive_) {
+        dragExitTimerMs_ = 220.0;
+    }
+}
+
+void IslandWindow::onDragDrop(bool accepted) {
+    dragExitTimerMs_ = 0.0;
+    panels_.setLauncherDragHover(false);
+    bool wasOpenedForDrag = openedForDrag_;
+    dragSessionActive_ = false;
+    openedForDrag_ = false;
+    if (!accepted && wasOpenedForDrag && panel_ == "launcher") {
+        collapse();
     }
 }
 
@@ -324,6 +393,15 @@ void IslandWindow::computeLayoutTargets(TextRenderer& tr) {
     kbCompactW_ = kbTxtW_ + T.pxf(4);
     kbDashW_ = kbTxtW_ + T.pxf(16);
 
+    size_t trayCount = hub.tray.count();
+    if (trayCount > 0) {
+        // 12px gap + 1px StripDivider + 12px gap + N*26px buttons + (N-1)*6px spacing (Island.qml:1708-1729)
+        trayDashW_ = T.pxf(25) + static_cast<float>(trayCount) * T.pxf(26) +
+                     static_cast<float>(trayCount - 1) * T.pxf(6);
+    } else {
+        trayDashW_ = 0.0f;
+    }
+
     float padX = T.pxf(12);
     float gap = T.pxf(10);
     float leftZoneW = (leftWingCompactW_ > 0 ? leftWingCompactW_ + T.pxf(8) : 0.0f) + wsCompactW_;
@@ -349,7 +427,7 @@ void IslandWindow::computeLayoutTargets(TextRenderer& tr) {
                         (wthDashW_ > 0 ? T.pxf(10) + wthDashW_ : 0.0f) +
                         (medDashW_ > 0 ? T.pxf(10) + medDashW_ : 0.0f) +
                         (notifDashW_ > 0 ? T.pxf(8) + notifDashW_ : 0.0f) +
-                        T.pxf(10) + kbDashW_;
+                        T.pxf(10) + kbDashW_ + trayDashW_;
     float dockInnerW = static_cast<float>(dockButtons_.size()) * T.pxf(34) +
                        std::max<size_t>(0, dockButtons_.size() - 1) * T.pxf(3);
     float dockCapsuleW = dockInnerW + T.pxf(14);
@@ -375,10 +453,20 @@ void IslandWindow::getInputRegion(int screenW, int /*screenH*/, int& outX, int& 
     float bh = bh_.valuef();
     float totalW = bw + 2.0f * T.notchFillet();
     float x = (static_cast<float>(screenW) - totalW) * 0.5f + volNudgeX_.valuef();
-    outX = static_cast<int>(std::floor(x)) - 2;
-    outY = 0;
-    outW = static_cast<int>(std::ceil(totalW)) + 4;
-    outH = static_cast<int>(std::ceil(bh)) + 4;
+    int minX = static_cast<int>(std::floor(x)) - 2;
+    int minY = 0;
+    int maxX = static_cast<int>(std::ceil(x + totalW)) + 2;
+    int maxY = static_cast<int>(std::ceil(bh)) + 4;
+    if (trayMenuOpen_ && trayMenuRect_.w > 1.0f && trayMenuRect_.h > 1.0f) {
+        minX = std::min(minX, static_cast<int>(std::floor(trayMenuRect_.x)) - 2);
+        minY = std::min(minY, static_cast<int>(std::floor(trayMenuRect_.y)) - 2);
+        maxX = std::max(maxX, static_cast<int>(std::ceil(trayMenuRect_.x + trayMenuRect_.w)) + 2);
+        maxY = std::max(maxY, static_cast<int>(std::ceil(trayMenuRect_.y + trayMenuRect_.h)) + 2);
+    }
+    outX = std::max(0, minX);
+    outY = std::max(0, minY);
+    outW = std::max(0, maxX - outX);
+    outH = std::max(0, maxY - outY);
 }
 
 bool IslandWindow::update(TextRenderer& tr, double dtMs) {
@@ -389,6 +477,14 @@ bool IslandWindow::update(TextRenderer& tr, double dtMs) {
     if (T.configRevision != seenConfigRev_) {
         rebuildDockButtons();
         anim = true;
+    }
+
+    if (osd_ == "call" && (!hub.calls.active() || hub.calls.ilaDismissed())) {
+        osd_.clear();
+        osdTimerMs_ = 0.0;
+    }
+    if (osd_ == "call" && hub.calls.ringing()) {
+        osdTimerMs_ = 0.0;
     }
 
     if (osdTimerMs_ > 0.0) {
@@ -405,7 +501,7 @@ bool IslandWindow::update(TextRenderer& tr, double dtMs) {
         collapseTimerMs_ -= dtMs;
         if (collapseTimerMs_ <= 0.0) {
             collapseTimerMs_ = 0.0;
-            if (mode() == "dashboard" && T.autoCollapse && !notchHovered_) {
+            if (mode() == "dashboard" && T.autoCollapse && !notchHovered_ && !trayMenuOpen_) {
                 collapse();
             }
         }
@@ -426,6 +522,20 @@ bool IslandWindow::update(TextRenderer& tr, double dtMs) {
             volStretchW_ = 0.0;
             volStretchH_ = 0.0;
             volNudgeX_.setTarget(0.0);
+        }
+        anim = true;
+    }
+    if (dragExitTimerMs_ > 0.0) {
+        dragExitTimerMs_ -= dtMs;
+        if (dragExitTimerMs_ <= 0.0) {
+            dragExitTimerMs_ = 0.0;
+            bool shouldCollapse = openedForDrag_;
+            dragSessionActive_ = false;
+            openedForDrag_ = false;
+            panels_.setLauncherDragHover(false);
+            if (shouldCollapse && panel_ == "launcher") {
+                collapse();
+            }
         }
         anim = true;
     }
@@ -458,7 +568,11 @@ bool IslandWindow::update(TextRenderer& tr, double dtMs) {
         targetBh = evenCeil(static_cast<float>(T.stripH()));
         targetRad = T.expandedRadius();
     } else if (m == "osd") {
-        if (lastOsd_ == "notif") {
+        if (lastOsd_ == "call") {
+            targetBw = evenCeil(T.pxf(360));
+            targetBh = evenCeil(T.pxf(66));
+            targetRad = T.px(26);
+        } else if (lastOsd_ == "notif") {
             targetBw = evenCeil(static_cast<float>(T.notifW()));
             targetBh = evenCeil(static_cast<float>(T.notifH()));
             targetRad = T.compactRadius() + T.px(4);
@@ -563,8 +677,10 @@ bool IslandWindow::update(TextRenderer& tr, double dtMs) {
     }
 
     bool needOsdAnim = (m == "osd" && (lastOsd_ == "timer_done" || lastOsd_ == "rec_start" ||
+                        (lastOsd_ == "call" && hub.calls.ringing()) ||
                         (lastOsd_ == "track" && hub.media.playing()))) ||
                        (m == "compact" && (
+                           (hub.calls.active() && hub.calls.ringing()) ||
                            hub.recorder.recording() ||
                            (hub.timers.running() && hub.timers.paused()) ||
                            (hub.live.ipcTask().has_value() && !hub.live.ipcTask()->done && hub.live.ipcTask()->progress < 0.0)
@@ -600,6 +716,20 @@ bool IslandWindow::update(TextRenderer& tr, double dtMs) {
         anim |= b.update(dtMs);
     }
 
+    // Sync system tray button scale springs
+    size_t trayCount = hub.tray.count();
+    if (trayBtnScales_.size() != trayCount) {
+        trayBtnScales_.assign(trayCount, SpringValue{1.0, 0.0005});
+        if (trayHoveredIdx_ >= static_cast<int>(trayCount)) trayHoveredIdx_ = -1;
+        if (trayPressedIdx_ >= static_cast<int>(trayCount)) trayPressedIdx_ = -1;
+        if (trayMenuOpen_ && trayMenuItemIdx_ >= trayCount) closeTrayMenu();
+    }
+    for (size_t i = 0; i < trayCount; ++i) {
+        int idx = static_cast<int>(i);
+        trayBtnScales_[i].setTarget(trayPressedIdx_ == idx ? 0.86 : (trayHoveredIdx_ == idx ? 1.10 : 1.0));
+        anim |= trayBtnScales_[i].update(dtMs);
+    }
+
     leftWingScale_.setTarget(leftWingPressed_ ? 0.90 : (leftWingHovered_ ? 1.07 : 1.0));
     rightWingScale_.setTarget(rightWingPressed_ ? 0.90 : (rightWingHovered_ ? 1.07 : 1.0));
     leftWingHoverAlpha_.animateTo(leftWingHovered_ ? 1.0 : 0.0, T.hoverFadeMs);
@@ -615,6 +745,19 @@ bool IslandWindow::update(TextRenderer& tr, double dtMs) {
     );
     ServiceHub::instance().spectrum.setConsumerWanted(this, waveVisible, hub.media.playing());
     if (ServiceHub::instance().spectrum.updateSmoothing(dtMs)) {
+        anim = true;
+    }
+
+    bool callWaveVisible = !hidden && (m == "compact") &&
+                           hub.calls.inCall() &&
+                           (rightWingKind_ == "call" && rightWingPart_ == "right");
+    ServiceHub::instance().audio.setCallMonitorWanted(
+        this,
+        callWaveVisible,
+        !hub.calls.deafened(),
+        !hub.calls.muted() && !hub.audio.micMuted(),
+        hub.calls.app());
+    if (ServiceHub::instance().audio.updateCallWaveSmoothing(dtMs)) {
         anim = true;
     }
 
@@ -706,6 +849,9 @@ bool IslandWindow::isAnyGeomAnimating() const {
     for (const auto& b : dockButtons_) {
         if (b.isGeomAnimating()) return true;
     }
+    for (const auto& ts : trayBtnScales_) {
+        if (ts.isRunning()) return true;
+    }
     if (!loadedPanel_.empty() && panels_.isGeometryAnimating(loadedPanel_)) {
         return true;
     }
@@ -767,6 +913,95 @@ void IslandWindow::render(GlRenderer& gl, TextRenderer& tr, IconCache& icons, in
     gl.popClip();
     gl.popTransform();
     gl.popTransform();
+
+    if (trayMenuOpen_) {
+        renderTrayMenu(gl, tr, screenW, screenH);
+    }
+}
+
+void IslandWindow::renderTrayMenu(GlRenderer& gl, TextRenderer& tr, int screenW, int screenH) {
+    const auto& T = Theme::instance();
+    trayMenuRowHits_.clear();
+    if (!trayMenuOpen_ || trayMenuEntries_.empty()) {
+        trayMenuRect_ = Rect{};
+        return;
+    }
+
+    TextStyle lblSt{T.fontFamily, T.px(12), FontWeight::Medium};
+    float pad = T.pxf(6);
+    float rowH = T.pxf(28);
+    float sepH = T.pxf(9);
+    float minW = T.pxf(160);
+    float maxW = T.pxf(280);
+    float maxTextW = 0.0f;
+    float totalH = pad * 2.0f;
+    bool anyToggle = false;
+    for (const auto& e : trayMenuEntries_) {
+        if (e.isSeparator) {
+            totalH += sepH;
+        } else {
+            totalH += rowH;
+            if (!e.toggleType.empty()) anyToggle = true;
+            int tw = 0, th = 0;
+            tr.measureText(e.label, lblSt, tw, th);
+            maxTextW = std::max(maxTextW, static_cast<float>(tw));
+        }
+    }
+
+    float leftPad = anyToggle ? T.pxf(28) : T.pxf(12);
+    float menuW = std::clamp(evenCeil(leftPad + maxTextW + T.pxf(20) + pad * 2.0f), minW, maxW);
+    float maxH = std::max(T.pxf(80), std::min(T.pxf(380), static_cast<float>(screenH) - trayMenuAnchorY_ - T.pxf(12)));
+    float menuH = std::min(totalH, maxH);
+    float maxScroll = std::max(0.0f, totalH - menuH);
+    trayMenuScrollPx_ = std::clamp(trayMenuScrollPx_, 0.0f, maxScroll);
+
+    float mx = std::clamp(trayMenuAnchorX_ - menuW * 0.5f, T.pxf(8), static_cast<float>(screenW) - menuW - T.pxf(8));
+    float my = trayMenuAnchorY_;
+    trayMenuRect_ = Rect{mx, my, menuW, menuH};
+
+    gl.drawRoundedRect(mx, my, menuW, menuH, T.pxf(12),
+                       Color::hex(0x101214).withAlpha(0.97f), 1.0f, Color::rgba(1, 1, 1, 0.12f));
+
+    gl.pushClip(mx + pad, my + pad, menuW - pad * 2.0f, menuH - pad * 2.0f, T.pxf(8));
+    float y = my + pad - trayMenuScrollPx_;
+    float innerW = menuW - pad * 2.0f;
+    int textClipW = std::max(T.px(40), static_cast<int>(innerW - leftPad - T.pxf(10)));
+    TextStyle drawSt{T.fontFamily, T.px(12), FontWeight::Medium, false, 0, textClipW};
+
+    for (size_t i = 0; i < trayMenuEntries_.size(); ++i) {
+        const auto& e = trayMenuEntries_[i];
+        int idx = static_cast<int>(i);
+        if (e.isSeparator) {
+            if (y + sepH >= my && y <= my + menuH) {
+                gl.drawRoundedRect(mx + pad + T.pxf(6), y + sepH * 0.5f, innerW - T.pxf(12), 1.0f,
+                                   0.0f, Color::rgba(1, 1, 1, 0.08f));
+            }
+            y += sepH;
+            continue;
+        }
+        if (y + rowH >= my && y <= my + menuH) {
+            Rect rr{mx + pad, y, innerW, rowH};
+            bool hov = (trayMenuHoveredIdx_ == idx && e.enabled);
+            if (hov) {
+                gl.drawRoundedRect(rr.x, rr.y, rr.w, rr.h, T.pxf(7), Color::rgba(1, 1, 1, 0.11f));
+            }
+            if (!e.toggleType.empty() && e.toggleState == 1) {
+                const char* ico = (e.toggleType == "radio") ? "radio_button_checked" : "check";
+                tr.drawIcon(gl, ico, rr.x + T.pxf(14), y + rowH * 0.5f, T.px(14),
+                            e.enabled ? Theme::text : Theme::text3);
+            }
+            tr.drawTextVCentered(gl, e.label, rr.x + leftPad, y + rowH * 0.5f, drawSt,
+                                 e.enabled ? Theme::text : Theme::text3);
+
+            float hitTop = std::max(my + pad, y);
+            float hitBot = std::min(my + menuH - pad, y + rowH);
+            if (hitBot > hitTop) {
+                trayMenuRowHits_.push_back(TrayMenuRowHit{e.id, e.enabled, idx, Rect{rr.x, hitTop, rr.w, hitBot - hitTop}});
+            }
+        }
+        y += rowH;
+    }
+    gl.popClip();
 }
 
 void IslandWindow::renderHomeView(GlRenderer& gl, TextRenderer& tr, IconCache& icons, float bw, float /*bh*/) {
@@ -793,16 +1028,18 @@ void IslandWindow::renderHomeView(GlRenderer& gl, TextRenderer& tr, IconCache& i
     float notifW = showNotif ? lerpf(notifCompactW_, notifDashW_, p) : 0.0f;
     float medW = hasMedia ? (medPillW_ * p) : 0.0f;
     float medGap = hasMedia ? (T.pxf(10) * p) : 0.0f;
+    float trayW = trayDashW_ * p;
     float wsToClkGap = lerpf(gap, divDashW_, p);
 
     float exactRowW = lwW + lwGap + wsCompactW_ + wsToClkGap + clkW +
                       (showWth ? (T.pxf(10) + wthW) : 0.0f) +
                       medGap + medW +
                       (showNotif ? (T.pxf(8) + notifW) : 0.0f) +
-                      T.pxf(10) + kbW + rwGap + rwW;
+                      T.pxf(10) + kbW + trayW + rwGap + rwW;
     float x = (bw - exactRowW) * 0.5f;
 
     auto wingTint = [&](const std::string& kind) -> Color {
+        if (kind == "call") return (hub.calls.inCall() && hub.calls.muted()) ? Theme::red : Theme::green;
         if (kind == "media") return cachedTrackAccent_;
         if (kind == "recorder" || kind == "muted" ||
             (kind == "mic" && hub.audio.micMuted()) ||
@@ -973,6 +1210,49 @@ void IslandWindow::renderHomeView(GlRenderer& gl, TextRenderer& tr, IconCache& i
     }
     x += kbW;
 
+    // 6.5. System Tray (Dashboard only, 1:1 with Island.qml lines 1696-1795)
+    trayBtnHits_.clear();
+    if (trayW > 1.0f && dA > 0.01f && hub.tray.count() > 0) {
+        gl.pushClip(x, cy - T.pxf(19), trayW, T.pxf(38), 0.0f);
+        gl.drawRoundedRect(x + T.pxf(12), cy - T.pxf(7), 1.0f, T.pxf(14), 0.5f, Theme::divider.mulAlpha(dA));
+        float btnS = T.pxf(26);
+        float btnGap = T.pxf(6);
+        float icoS = T.pxf(17);
+        float bx = x + T.pxf(25);
+        const auto& trayItems = hub.tray.items();
+        trayBtnHits_.resize(trayItems.size());
+        for (size_t i = 0; i < trayItems.size(); ++i) {
+            const auto& item = trayItems[i];
+            int idx = static_cast<int>(i);
+            Rect hr{bx, cy - btnS * 0.5f, btnS, btnS};
+            trayBtnHits_[i] = hr;
+            float sc = (i < trayBtnScales_.size()) ? trayBtnScales_[i].valuef() : 1.0f;
+            bool hov = (trayHoveredIdx_ == idx);
+            gl.pushTransform(hr.x, hr.y, sc, sc, btnS * 0.5f, btnS * 0.5f, dA);
+            gl.drawRoundedRect(0, 0, btnS, btnS, T.pxf(7),
+                               Color::rgba(1, 1, 1, hov ? 0.12f : 0.05f));
+
+            GLuint tex = 0;
+            if (!item.iconName.empty()) {
+                tex = icons.getTexture(item.iconName, T.px(34));
+            }
+            if (tex == 0 && !item.pixmapRgba.empty() && item.pixmapW > 0 && item.pixmapH > 0) {
+                std::string key = "tray:" + item.serviceKey + "#" + std::to_string(item.iconRev);
+                tex = icons.getOrUploadRgba(key, item.pixmapW, item.pixmapH, item.pixmapRgba.data());
+            }
+            if (tex != 0) {
+                float off = (btnS - icoS) * 0.5f;
+                gl.drawTexture(tex, off, off, icoS, icoS, Color(1, 1, 1, 1), T.pxf(3));
+            } else {
+                tr.drawIcon(gl, "apps", btnS * 0.5f, btnS * 0.5f, T.px(15), Theme::text2);
+            }
+            gl.popTransform();
+            bx += btnS + btnGap;
+        }
+        gl.popClip();
+    }
+    x += trayW;
+
     // 7. Right LA Wing
     if (rwW > 0.5f && cA > 0.01f && !rightWingKind_.empty()) {
         x += rwGap;
@@ -1050,13 +1330,24 @@ void IslandWindow::onPointerMove(float sx, float sy) {
     float lx = sx - (notchX + fillet);
     float ly = sy;
 
-    bool inside = (lx >= -fillet && lx <= bw + fillet && ly >= 0.0f && ly <= bh);
+    bool inside = (lx >= -fillet && lx <= bw + fillet && ly >= 0.0f && ly <= bh) ||
+                  (trayMenuOpen_ && trayMenuRect_.contains(sx, sy));
     if (inside != notchHovered_) {
         notchHovered_ = inside;
         if (inside) {
             collapseTimerMs_ = 0.0;
-        } else if (mode() == "dashboard" && T.autoCollapse) {
+        } else if (mode() == "dashboard" && T.autoCollapse && !trayMenuOpen_) {
             collapseTimerMs_ = T.autoCollapseDelayMs;
+        }
+    }
+
+    if (trayMenuOpen_) {
+        trayMenuHoveredIdx_ = -1;
+        for (const auto& rh : trayMenuRowHits_) {
+            if (rh.rect.contains(sx, sy)) {
+                trayMenuHoveredIdx_ = rh.entryIndex;
+                break;
+            }
         }
     }
 
@@ -1070,9 +1361,16 @@ void IslandWindow::onPointerMove(float sx, float sy) {
         medHovered_ = medPillHit_.contains(lx, ly);
         notifHovered_ = notifPillHit_.contains(lx, ly);
         kbHovered_ = kbPillHit_.contains(lx, ly);
+        trayHoveredIdx_ = -1;
         if (m == "dashboard") {
             for (auto& b : dockButtons_) {
                 b.hovered = b.hitBox.contains(lx, ly);
+            }
+            for (size_t i = 0; i < trayBtnHits_.size(); ++i) {
+                if (trayBtnHits_[i].contains(lx, ly)) {
+                    trayHoveredIdx_ = static_cast<int>(i);
+                    break;
+                }
             }
         }
     } else if (m == "osd") {
@@ -1091,14 +1389,17 @@ void IslandWindow::onPointerMove(float sx, float sy) {
 void IslandWindow::onPointerLeave() {
     notchHovered_ = false;
     hoveredOsdBtn_ = 0;
+    trayHoveredIdx_ = -1;
+    trayMenuHoveredIdx_ = -1;
     leftWingHovered_ = rightWingHovered_ = false;
     clkHovered_ = wthHovered_ = medHovered_ = notifHovered_ = kbHovered_ = false;
     for (auto& b : dockButtons_) b.hovered = false;
     const auto& T = Theme::instance();
-    if (mode() == "dashboard" && T.autoCollapse) {
+    if (mode() == "dashboard" && T.autoCollapse && !trayMenuOpen_) {
         collapseTimerMs_ = T.autoCollapseDelayMs;
     }
-    if (mode() == "osd" && lastOsd_ != "rec_countdown" && osdTimerMs_ > 0.0) {
+    if (mode() == "osd" && lastOsd_ != "rec_countdown" &&
+        !(lastOsd_ == "call" && ServiceHub::instance().calls.ringing()) && osdTimerMs_ > 0.0) {
         osdTimerMs_ = std::min(osdTimerMs_, 900.0);
     }
 }
@@ -1121,6 +1422,34 @@ void IslandWindow::onPointerButton(float sx, float sy, int button, bool pressed)
     float notchX = (static_cast<float>(lastScreenW_) - (bw + 2.0f * fillet)) * 0.5f;
     float lx = sx - (notchX + fillet);
     float ly = sy;
+
+    if (trayMenuOpen_) {
+        if (!pressed) return;
+        if (button == BTN_LEFT && trayMenuRect_.contains(sx, sy)) {
+            for (const auto& rh : trayMenuRowHits_) {
+                if (rh.rect.contains(sx, sy)) {
+                    if (rh.enabled) {
+                        size_t itemIdx = trayMenuItemIdx_;
+                        int32_t menuId = rh.id;
+                        closeTrayMenu();
+                        hub.tray.triggerMenuItem(itemIdx, menuId);
+                        collapse();
+                    }
+                    return;
+                }
+            }
+            return;
+        }
+        closeTrayMenu();
+        // If user clicked outside the menu on another tray button, let it fall through below
+        if (!trayMenuRect_.contains(sx, sy)) {
+            bool hitAnotherTray = false;
+            for (const auto& r : trayBtnHits_) {
+                if (r.contains(lx, ly)) { hitAnotherTray = true; break; }
+            }
+            if (!hitAnotherTray) return;
+        }
+    }
 
     std::string m = mode();
     if (m == "panel" && !loadedPanel_.empty()) {
@@ -1153,6 +1482,30 @@ void IslandWindow::onPointerButton(float sx, float sy, int button, bool pressed)
                 rightWingPressed_ = true;
                 handleWingClick(rightWingKind_, button);
                 return;
+            }
+        }
+        if (pressed && m == "dashboard" && (button == BTN_LEFT || button == BTN_RIGHT || button == BTN_MIDDLE)) {
+            for (size_t i = 0; i < trayBtnHits_.size(); ++i) {
+                if (trayBtnHits_[i].contains(lx, ly) && i < hub.tray.count()) {
+                    trayPressedIdx_ = static_cast<int>(i);
+                    const auto& item = hub.tray.items()[i];
+                    float anchorX = notchX + fillet + trayBtnHits_[i].x + trayBtnHits_[i].w * 0.5f;
+                    float anchorY = bh_.valuef() + T.pxf(6);
+                    if (button == BTN_RIGHT) {
+                        if (item.hasMenu) openTrayMenu(i, anchorX, anchorY);
+                        else hub.tray.secondaryActivate(i, static_cast<int>(anchorX), static_cast<int>(anchorY));
+                    } else if (button == BTN_MIDDLE) {
+                        hub.tray.secondaryActivate(i, static_cast<int>(anchorX), static_cast<int>(anchorY));
+                    } else {
+                        if (item.itemIsMenu && item.hasMenu) {
+                            openTrayMenu(i, anchorX, anchorY);
+                        } else {
+                            hub.tray.activate(i, static_cast<int>(anchorX), static_cast<int>(anchorY));
+                            collapse();
+                        }
+                    }
+                    return;
+                }
             }
         }
         if (pressed && button == BTN_LEFT) {
@@ -1191,6 +1544,7 @@ void IslandWindow::onPointerButton(float sx, float sy, int button, bool pressed)
             }
         } else if (!pressed) {
             leftWingPressed_ = rightWingPressed_ = false;
+            trayPressedIdx_ = -1;
             clkPressed_ = wthPressed_ = medPressed_ = notifPressed_ = kbPressed_ = false;
             for (auto& b : dockButtons_) b.pressed = false;
         }
@@ -1201,6 +1555,16 @@ void IslandWindow::onPointerAxis(float sx, float sy, float deltaY) {
     const auto& T = Theme::instance();
     auto& hub = ServiceHub::instance();
     std::string m = mode();
+
+    if (trayMenuOpen_ && trayMenuRect_.contains(sx, sy)) {
+        trayMenuScrollPx_ = std::max(0.0f, trayMenuScrollPx_ + (deltaY > 0.0f ? -T.pxf(32) : T.pxf(32)));
+        return;
+    }
+
+    if (m == "dashboard" && trayHoveredIdx_ >= 0 && static_cast<size_t>(trayHoveredIdx_) < hub.tray.count()) {
+        hub.tray.scroll(static_cast<size_t>(trayHoveredIdx_), deltaY > 0.0f ? 120 : -120, false);
+        return;
+    }
 
     if (m == "panel" && !loadedPanel_.empty()) {
         panels_.onWheel(loadedPanel_, deltaY);
@@ -1257,6 +1621,10 @@ void IslandWindow::onPointerAxis(float sx, float sy, float deltaY) {
 
 void IslandWindow::onKeyPress(uint32_t keysym, uint32_t modifiers, const std::string& utf8) {
     if (keysym == XKB_KEY_Escape) {
+        if (trayMenuOpen_) {
+            closeTrayMenu();
+            return;
+        }
         collapse();
         return;
     }

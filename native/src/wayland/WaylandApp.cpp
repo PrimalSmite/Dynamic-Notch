@@ -75,6 +75,21 @@ static const wl_keyboard_listener kKeyboardListener = {
     .repeat_info = WaylandApp::onKeyboardRepeatInfo,
 };
 
+static const wl_data_offer_listener kDataOfferListener = {
+    .offer = WaylandApp::onDataOfferMime,
+    .source_actions = WaylandApp::onDataOfferSourceActions,
+    .action = WaylandApp::onDataOfferAction,
+};
+
+static const wl_data_device_listener kDataDeviceListener = {
+    .data_offer = WaylandApp::onDataDeviceOffer,
+    .enter = WaylandApp::onDataDeviceEnter,
+    .leave = WaylandApp::onDataDeviceLeave,
+    .motion = WaylandApp::onDataDeviceMotion,
+    .drop = WaylandApp::onDataDeviceDrop,
+    .selection = WaylandApp::onDataDeviceSelection,
+};
+
 WaylandApp::WaylandApp() = default;
 
 WaylandApp::~WaylandApp() {
@@ -495,9 +510,26 @@ void WaylandApp::cleanup() {
         eglContext_ = EGL_NO_CONTEXT;
     }
 
+    if (dndReadFd_ >= 0) {
+        loop_.removeFd(dndReadFd_);
+        close(dndReadFd_);
+        dndReadFd_ = -1;
+    }
+    dndReadBuf_.clear();
+    activeDndOffer_ = nullptr;
+    dndFinishingOffer_ = nullptr;
+    dndOutput_ = nullptr;
+    dndDropTarget_ = nullptr;
+    for (auto& kv : offers_) {
+        if (kv.first) wl_data_offer_destroy(kv.first);
+    }
+    offers_.clear();
+
     if (transparentBuf_) { wl_buffer_destroy(transparentBuf_); transparentBuf_ = nullptr; }
     if (cursorSurface_) { wl_surface_destroy(cursorSurface_); cursorSurface_ = nullptr; }
     if (cursorTheme_) { wl_cursor_theme_destroy(cursorTheme_); cursorTheme_ = nullptr; }
+    if (dataDevice_) { wl_data_device_destroy(dataDevice_); dataDevice_ = nullptr; }
+    if (dataDeviceManager_) { wl_data_device_manager_destroy(dataDeviceManager_); dataDeviceManager_ = nullptr; }
     if (pointer_) { wl_pointer_destroy(pointer_); pointer_ = nullptr; }
     if (keyboard_) { wl_keyboard_destroy(keyboard_); keyboard_ = nullptr; }
     if (seat_) { wl_seat_destroy(seat_); seat_ = nullptr; }
@@ -552,24 +584,38 @@ void WaylandApp::handleIpcAccept() {
     while (ipcServerFd_ >= 0) {
         int clientFd = accept4(ipcServerFd_, nullptr, nullptr, SOCK_NONBLOCK | SOCK_CLOEXEC);
         if (clientFd < 0) break;
+
+        std::string cmd;
         char buf[1024];
-        ssize_t n = read(clientFd, buf, sizeof(buf) - 1);
-        if (n > 0) {
-            buf[n] = '\0';
-            std::string cmd(buf);
-            while (!cmd.empty() && (cmd.back() == '\n' || cmd.back() == '\r' || cmd.back() == ' ')) {
-                cmd.pop_back();
+        for (int tries = 0; tries < 8; ++tries) {
+            ssize_t n = read(clientFd, buf, sizeof(buf));
+            if (n > 0) {
+                cmd.append(buf, static_cast<size_t>(n));
+                if (cmd.find('\n') != std::string::npos || cmd.size() >= 4096) break;
+            } else if (n == 0) {
+                break;
+            } else if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                if (!cmd.empty() && cmd.find('\n') != std::string::npos) break;
+                struct pollfd pfd { clientFd, POLLIN, 0 };
+                int pr = poll(&pfd, 1, 25);
+                if (pr <= 0) break;
+            } else {
+                break;
             }
-            if (!cmd.empty()) {
-                std::string reply;
-                executeCommand(cmd, reply);
-                if (!reply.empty()) {
-                    size_t off = 0;
-                    while (off < reply.size()) {
-                        ssize_t w = write(clientFd, reply.data() + off, reply.size() - off);
-                        if (w <= 0) break;
-                        off += static_cast<size_t>(w);
-                    }
+        }
+
+        while (!cmd.empty() && (cmd.back() == '\n' || cmd.back() == '\r' || cmd.back() == ' ')) {
+            cmd.pop_back();
+        }
+        if (!cmd.empty()) {
+            std::string reply;
+            executeCommand(cmd, reply);
+            if (!reply.empty()) {
+                size_t off = 0;
+                while (off < reply.size()) {
+                    ssize_t w = write(clientFd, reply.data() + off, reply.size() - off);
+                    if (w <= 0) break;
+                    off += static_cast<size_t>(w);
                 }
             }
         }
@@ -580,12 +626,40 @@ void WaylandApp::handleIpcAccept() {
 void WaylandApp::executeCommand(const std::string& line, std::string& outReply) {
     std::string cmd = line;
     std::string arg;
-    auto sp = line.find(' ');
+    auto sp = line.find_first_of(" \x1f");
     if (sp != std::string::npos) {
         cmd = line.substr(0, sp);
         arg = line.substr(sp + 1);
-        while (!arg.empty() && arg.front() == ' ') arg.erase(arg.begin());
+        if (line[sp] == ' ') {
+            while (!arg.empty() && arg.front() == ' ') arg.erase(arg.begin());
+        }
     }
+
+    auto splitMultiArgs = [](const std::string& s) {
+        std::vector<std::string> out;
+        if (s.find('\x1f') != std::string::npos) {
+            size_t pos = 0;
+            for (;;) {
+                size_t next = s.find('\x1f', pos);
+                if (next == std::string::npos) {
+                    out.push_back(s.substr(pos));
+                    break;
+                }
+                out.push_back(s.substr(pos, next - pos));
+                pos = next + 1;
+            }
+        } else {
+            size_t pos = 0;
+            while (pos < s.size()) {
+                while (pos < s.size() && s[pos] == ' ') ++pos;
+                if (pos >= s.size()) break;
+                size_t end = s.find(' ', pos);
+                out.push_back(end == std::string::npos ? s.substr(pos) : s.substr(pos, end - pos));
+                pos = (end == std::string::npos) ? s.size() : end + 1;
+            }
+        }
+        return out;
+    };
 
     auto& hub = ServiceHub::instance();
     const auto& T = Theme::instance();
@@ -748,6 +822,41 @@ void WaylandApp::executeCommand(const std::string& line, std::string& outReply) 
         hub.live.finishTask(id, ok);
     } else if (cmd == "liveClear") {
         hub.live.clearTask(arg);
+    } else if (cmd == "callIncoming") {
+        auto p = splitMultiArgs(arg);
+        hub.calls.incoming(
+            p.size() > 0 ? p[0] : "",
+            p.size() > 1 ? p[1] : "",
+            p.size() > 2 ? p[2] : "Discord",
+            p.size() > 3 ? p[3] : "",
+            p.size() > 4 ? p[4] : "");
+    } else if (cmd == "callActive") {
+        auto p = splitMultiArgs(arg);
+        hub.calls.setActive(
+            p.size() > 0 ? p[0] : "",
+            p.size() > 1 ? p[1] : "",
+            p.size() > 2 ? p[2] : "Discord",
+            p.size() > 3 ? p[3] : "",
+            p.size() > 4 ? p[4] : "");
+    } else if (cmd == "callUpdate") {
+        auto p = splitMultiArgs(arg);
+        auto parseBool = [](const std::string& v) {
+            return v == "1" || v == "true" || v == "True" || v == "yes";
+        };
+        hub.calls.updateState(
+            p.size() > 0 ? p[0] : "",
+            p.size() > 1 ? parseBool(p[1]) : false,
+            p.size() > 2 ? parseBool(p[2]) : false,
+            p.size() > 3 ? p[3] : "",
+            p.size() > 4 ? p[4] : "");
+    } else if (cmd == "callEnd") {
+        auto p = splitMultiArgs(arg);
+        hub.calls.end(p.size() > 0 ? p[0] : "");
+    } else if (cmd == "callExpand") {
+        hub.calls.expandIla();
+    } else if (cmd == "callMinimize") {
+        hub.calls.minimizeIla();
+        for (auto& out : outputs_) out->island.cancelOsd("call");
     } else if (cmd == "layout") {
         hub.hyprland.nextKeyboardLayout();
     } else if (cmd == "notif") {
@@ -960,6 +1069,13 @@ void WaylandApp::onRegistryGlobal(void* data, wl_registry* reg, uint32_t name, c
         app->seat_ = static_cast<wl_seat*>(
             wl_registry_bind(reg, name, &wl_seat_interface, std::min(version, 5u)));
         wl_seat_add_listener(app->seat_, &kSeatListener, app);
+        app->ensureDataDevice();
+    } else if (std::strcmp(iface, wl_data_device_manager_interface.name) == 0) {
+        uint32_t v = std::min(version, 3u);
+        app->dataDeviceManager_ = static_cast<wl_data_device_manager*>(
+            wl_registry_bind(reg, name, &wl_data_device_manager_interface, v));
+        app->dataDeviceManagerVersion_ = v;
+        app->ensureDataDevice();
     } else if (std::strcmp(iface, wl_output_interface.name) == 0) {
         auto out = std::make_unique<OutputSurface>();
         out->app = app;
@@ -1232,5 +1348,209 @@ void WaylandApp::onKeyboardModifiers(void* data, wl_keyboard* /*kb*/, uint32_t /
 }
 
 void WaylandApp::onKeyboardRepeatInfo(void*, wl_keyboard*, int32_t, int32_t) {}
+
+// ── Wayland Drag & Drop (wl_data_device_manager) ──
+
+void WaylandApp::ensureDataDevice() {
+    if (!dataDeviceManager_ || !seat_ || dataDevice_) return;
+    dataDevice_ = wl_data_device_manager_get_data_device(dataDeviceManager_, seat_);
+    if (dataDevice_) {
+        wl_data_device_add_listener(dataDevice_, &kDataDeviceListener, this);
+    }
+}
+
+void WaylandApp::destroyOffer(wl_data_offer* offer) {
+    if (!offer) return;
+    offers_.erase(offer);
+    wl_data_offer_destroy(offer);
+}
+
+void WaylandApp::onDataOfferMime(void* data, wl_data_offer* /*offer*/, const char* mimeType) {
+    auto* st = static_cast<DataOfferState*>(data);
+    if (!st || !mimeType) return;
+    if (std::strcmp(mimeType, "text/uri-list") == 0) {
+        st->hasUriList = true;
+    }
+}
+
+void WaylandApp::onDataOfferSourceActions(void*, wl_data_offer*, uint32_t) {}
+void WaylandApp::onDataOfferAction(void*, wl_data_offer*, uint32_t) {}
+
+void WaylandApp::onDataDeviceOffer(void* data, wl_data_device* /*dev*/, wl_data_offer* offer) {
+    auto* app = static_cast<WaylandApp*>(data);
+    if (!app || !offer) return;
+    auto st = std::make_unique<DataOfferState>();
+    st->app = app;
+    st->offer = offer;
+    DataOfferState* ptr = st.get();
+    app->offers_[offer] = std::move(st);
+    wl_data_offer_add_listener(offer, &kDataOfferListener, ptr);
+}
+
+void WaylandApp::onDataDeviceEnter(void* data, wl_data_device* /*dev*/, uint32_t serial,
+                                   wl_surface* surface, wl_fixed_t /*x*/, wl_fixed_t /*y*/,
+                                   wl_data_offer* offer) {
+    auto* app = static_cast<WaylandApp*>(data);
+    if (!app) return;
+
+    if (app->activeDndOffer_ && app->activeDndOffer_ != offer && app->activeDndOffer_ != app->dndFinishingOffer_) {
+        app->destroyOffer(app->activeDndOffer_);
+    }
+    app->activeDndOffer_ = offer;
+    app->activeDndSerial_ = serial;
+    app->dndOutput_ = nullptr;
+
+    OutputSurface* out = app->findOutputBySurface(surface);
+    bool hasUri = false;
+    if (offer) {
+        auto it = app->offers_.find(offer);
+        if (it != app->offers_.end()) hasUri = it->second->hasUriList;
+    }
+
+    if (out && offer && hasUri) {
+        app->dndOutput_ = out;
+        wl_data_offer_accept(offer, serial, "text/uri-list");
+        if (app->dataDeviceManagerVersion_ >= 3) {
+            wl_data_offer_set_actions(offer,
+                                      WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY,
+                                      WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY);
+        }
+        out->island.onDragEnter();
+        out->needsRedraw = true;
+        out->animating = true;
+    } else if (offer) {
+        wl_data_offer_accept(offer, serial, nullptr);
+    }
+}
+
+void WaylandApp::onDataDeviceMotion(void* data, wl_data_device* /*dev*/, uint32_t /*time*/,
+                                    wl_fixed_t /*x*/, wl_fixed_t /*y*/) {
+    auto* app = static_cast<WaylandApp*>(data);
+    if (!app || !app->dndOutput_ || !app->activeDndOffer_) return;
+    wl_data_offer_accept(app->activeDndOffer_, app->activeDndSerial_, "text/uri-list");
+    app->dndOutput_->island.onDragMotion();
+    app->dndOutput_->needsRedraw = true;
+    app->dndOutput_->animating = true;
+}
+
+void WaylandApp::onDataDeviceLeave(void* data, wl_data_device* /*dev*/) {
+    auto* app = static_cast<WaylandApp*>(data);
+    if (!app) return;
+    if (app->dndOutput_) {
+        app->dndOutput_->island.onDragLeave();
+        app->dndOutput_->needsRedraw = true;
+        app->dndOutput_->animating = true;
+        app->dndOutput_ = nullptr;
+    }
+    if (app->activeDndOffer_ && app->activeDndOffer_ != app->dndFinishingOffer_) {
+        app->destroyOffer(app->activeDndOffer_);
+    }
+    app->activeDndOffer_ = nullptr;
+}
+
+void WaylandApp::onDataDeviceDrop(void* data, wl_data_device* /*dev*/) {
+    auto* app = static_cast<WaylandApp*>(data);
+    if (!app || !app->dndOutput_ || !app->activeDndOffer_) return;
+
+    // Abort any stale in-progress read
+    if (app->dndReadFd_ >= 0) {
+        app->finishDndRead();
+    }
+
+    int pfd[2] = {-1, -1};
+    if (pipe2(pfd, O_NONBLOCK | O_CLOEXEC) < 0) {
+        app->dndOutput_->island.onDragDrop(false);
+        app->dndOutput_->needsRedraw = true;
+        app->dndOutput_->animating = true;
+        return;
+    }
+
+    wl_data_offer_receive(app->activeDndOffer_, "text/uri-list", pfd[1]);
+    close(pfd[1]);
+    wl_display_flush(app->display_);
+
+    app->dndFinishingOffer_ = app->activeDndOffer_;
+    app->dndDropTarget_ = app->dndOutput_;
+    app->activeDndOffer_ = nullptr;
+    app->dndOutput_ = nullptr;
+    app->dndReadBuf_.clear();
+    app->dndReadFd_ = pfd[0];
+
+    app->loop_.addFd(app->dndReadFd_, POLLIN | POLLHUP, [app](short revents) {
+        app->handleDndRead(revents);
+    });
+}
+
+void WaylandApp::handleDndRead(short revents) {
+    if (dndReadFd_ < 0) return;
+    char buf[4096];
+    bool eof = false;
+    for (;;) {
+        ssize_t n = read(dndReadFd_, buf, sizeof(buf));
+        if (n > 0) {
+            if (dndReadBuf_.size() < 65536) {
+                dndReadBuf_.append(buf, static_cast<size_t>(n));
+            }
+        } else if (n == 0) {
+            eof = true;
+            break;
+        } else {
+            if (errno == EAGAIN || errno == EWOULDBLOCK) break;
+            eof = true;
+            break;
+        }
+    }
+    if (eof || (revents & (POLLHUP | POLLERR))) {
+        finishDndRead();
+    }
+}
+
+void WaylandApp::finishDndRead() {
+    if (dndReadFd_ >= 0) {
+        loop_.removeFd(dndReadFd_);
+        close(dndReadFd_);
+        dndReadFd_ = -1;
+    }
+
+    if (dndFinishingOffer_) {
+        if (dataDeviceManagerVersion_ >= 3) {
+            wl_data_offer_finish(dndFinishingOffer_);
+        }
+        destroyOffer(dndFinishingOffer_);
+        dndFinishingOffer_ = nullptr;
+    }
+
+    auto paths = AppsService::parseUriList(dndReadBuf_);
+    dndReadBuf_.clear();
+
+    bool anyInstallable = false;
+    for (const auto& p : paths) {
+        if (AppsService::isInstallableFile(p)) {
+            anyInstallable = true;
+            break;
+        }
+    }
+
+    if (!paths.empty()) {
+        ServiceHub::instance().apps.installDroppedFiles(paths);
+    }
+
+    if (dndDropTarget_) {
+        dndDropTarget_->island.onDragDrop(anyInstallable);
+        dndDropTarget_->needsRedraw = true;
+        dndDropTarget_->animating = true;
+        dndDropTarget_ = nullptr;
+    }
+    markAllDirty(true);
+}
+
+void WaylandApp::onDataDeviceSelection(void* data, wl_data_device* /*dev*/, wl_data_offer* offer) {
+    auto* app = static_cast<WaylandApp*>(data);
+    if (!app || !offer) return;
+    // We don't read clipboard selection here (cliphist/wl-paste handles clipboard); destroy offer to prevent leaks.
+    if (offer != app->activeDndOffer_ && offer != app->dndFinishingOffer_) {
+        app->destroyOffer(offer);
+    }
+}
 
 } // namespace dn

@@ -20,6 +20,7 @@ inline float evenCeil(float v) {
 inline LiveActivityService::ActiveInputs buildLiveInputs() {
     const auto& hub = ServiceHub::instance();
     LiveActivityService::ActiveInputs in;
+    in.callActive = hub.calls.active();
     in.recorderActive = hub.recorder.recording();
     in.submapActive = !hub.hyprland.submap().empty();
     in.hasPlayer = hub.media.hasPlayer();

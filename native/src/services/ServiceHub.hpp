@@ -3,6 +3,7 @@
 #include "../core/EventLoop.hpp"
 #include "AppsService.hpp"
 #include "AudioService.hpp"
+#include "CallsService.hpp"
 #include "ClipboardService.hpp"
 #include "CpuProfileService.hpp"
 #include "DevicesService.hpp"
@@ -17,6 +18,7 @@
 #include "SysInfoService.hpp"
 #include "SysTogglesService.hpp"
 #include "TimersService.hpp"
+#include "TrayService.hpp"
 #include "WallpapersService.hpp"
 #include "WeatherService.hpp"
 #include <functional>
@@ -49,9 +51,11 @@ public:
     SysInfoService sysInfo;
     SysTogglesService sysToggles;
     CpuProfileService cpuProfile;
+    CallsService calls;
     ClipboardService clipboard;
     DevicesService devices;
     TimersService timers;
+    TrayService tray;
     RecorderService recorder;
     SpectrumService spectrum;
     WallpapersService wallpapers;

@@ -72,6 +72,10 @@ void PanelManager::syncLauncherFileSearch() {
     }
 }
 
+void PanelManager::setLauncherDragHover(bool hovering) {
+    launcherDragHovering_ = hovering;
+}
+
 void PanelManager::onPanelOpened(const std::string& panelName) {
     draggingMaster_ = false;
     draggingMic_ = false;
@@ -88,6 +92,8 @@ void PanelManager::onPanelOpened(const std::string& panelName) {
         launcherHiddenBtnHovered_ = false;
         launcherHoverActionIdx_ = -1;
         launcherHoverActionBtn_ = 0;
+        launcherDeleteArmId_.clear();
+        launcherDeleteArmTimerMs_ = 0.0;
         ServiceHub::instance().fileSearch.clear();
         caret_.resetBlink();
     } else if (panelName == "notifications") {
@@ -170,7 +176,8 @@ void PanelManager::getPanelDimensions(const std::string& panelName, float& outIm
         int rows = std::min<int>(maxRows, itemCount);
         float listH = std::max(T.pxf(52), rows * T.pxf(52));
         float calcH = calc.valid ? T.pxf(82) : 0.0f;
-        outImplicitH = std::min(T.pxf(440), T.pxf(52) + calcH + listH);
+        float hintH = T.pxf(22);
+        outImplicitH = std::min(T.pxf(456), T.pxf(52) + calcH + listH + hintH);
         return;
     }
 
@@ -244,6 +251,33 @@ bool PanelManager::update(const std::string& panelName, double dtMs) {
                 calcJustCopied_.clear();
             }
             anim = true;
+        }
+        if (launcherDeleteArmTimerMs_ > 0.0) {
+            launcherDeleteArmTimerMs_ -= dtMs;
+            if (launcherDeleteArmTimerMs_ <= 0.0) {
+                launcherDeleteArmTimerMs_ = 0.0;
+                launcherDeleteArmId_.clear();
+            }
+            anim = true;
+        }
+        const auto& stMsg = hub.apps.lastStatusMsg();
+        if (!stMsg.empty() && !hub.apps.isInstalling()) {
+            if (stMsg != launcherLastSeenStatus_) {
+                launcherLastSeenStatus_ = stMsg;
+                launcherStatusTimerMs_ = 3500.0;
+            }
+            if (launcherStatusTimerMs_ > 0.0) {
+                launcherStatusTimerMs_ -= dtMs;
+                if (launcherStatusTimerMs_ <= 0.0) {
+                    launcherStatusTimerMs_ = 0.0;
+                    launcherLastSeenStatus_.clear();
+                    hub.apps.clearStatus();
+                }
+                anim = true;
+            }
+        } else if (stMsg.empty()) {
+            launcherLastSeenStatus_.clear();
+            launcherStatusTimerMs_ = 0.0;
         }
     } else if (panelName == "notifications") {
         notifDndScale_.setTarget(notifDndHovered_ ? 1.03 : 1.0);
@@ -475,6 +509,60 @@ void PanelManager::drawLauncher(GlRenderer& gl, TextRenderer& tr, IconCache& ico
 
     launcherRowHits_.clear();
 
+    float hintH = T.pxf(22);
+    float listBottom = h - hintH;
+
+    auto drawBottomHintAndOverlay = [&]() {
+        // 4. Persistent Drag & Drop hint (or live install status) — LauncherPanel.qml:1635-1654
+        float hintCy = h - T.pxf(9);
+        const auto& statusMsg = hub.apps.lastStatusMsg();
+        if (!statusMsg.empty()) {
+            bool isErr = hub.apps.lastStatusIsError();
+            bool isBusy = hub.apps.isInstalling();
+            Color col = isBusy ? Theme::blue : (isErr ? Theme::red : Theme::green);
+            std::string ico = isBusy ? "downloading" : (isErr ? "error_outline" : "check_circle");
+            TextStyle sSt{T.fontFamily, T.px(10), FontWeight::DemiBold, false, 0, static_cast<int>(w - T.pxf(30))};
+            int tw = 0, th = 0;
+            tr.measureText(statusMsg, sSt, tw, th);
+            float totalW = T.pxf(12) + T.pxf(5) + std::min(w - T.pxf(30), static_cast<float>(tw));
+            float sx = (w - totalW) * 0.5f;
+            tr.drawIcon(gl, ico, sx + T.pxf(6), hintCy, T.px(12), col);
+            tr.drawTextVCentered(gl, statusMsg, sx + T.pxf(17), hintCy, sSt, col);
+        } else {
+            const char* hintTxt = "Drag & drop .AppImage or executable to install";
+            TextStyle hSt{T.fontFamily, T.px(10), FontWeight::Regular};
+            int tw = 0, th = 0;
+            tr.measureText(hintTxt, hSt, tw, th);
+            float totalW = T.pxf(12) + T.pxf(5) + static_cast<float>(tw);
+            float sx = (w - totalW) * 0.5f;
+            gl.pushOpacity(0.65f);
+            tr.drawIcon(gl, "install_desktop", sx + T.pxf(6), hintCy, T.px(12), Theme::text3);
+            tr.drawTextVCentered(gl, hintTxt, sx + T.pxf(17), hintCy, hSt, Theme::text3);
+            gl.popTransform();
+        }
+
+        // 5. Full-panel AppImage Drag & Drop overlay — LauncherPanel.qml:1704-1751
+        if (launcherDragHovering_) {
+            gl.drawRoundedRect(0.0f, 0.0f, w, h, T.pxf(14), Theme::bg.withAlpha(0.90f), 2.0f, Theme::blue);
+
+            float boxS = T.pxf(44);
+            float contentH = boxS + T.pxf(8) + T.pxf(18) + T.pxf(8) + T.pxf(14);
+            float topY = (h - contentH) * 0.5f;
+
+            gl.drawRoundedRect((w - boxS) * 0.5f, topY, boxS, boxS, T.pxf(12), Theme::blue.withAlpha(0.18f));
+            tr.drawIcon(gl, "install_desktop", w * 0.5f, topY + boxS * 0.5f, T.px(24), Theme::blue);
+
+            TextStyle titleSt{T.fontFamily, T.px(14), FontWeight::Bold};
+            tr.drawTextCentered(gl, "Drop AppImage or executable to add",
+                                w * 0.5f, topY + boxS + T.pxf(8) + T.pxf(9), titleSt, Theme::text);
+
+            TextStyle subSt{T.fontFamily, T.px(11), FontWeight::Regular};
+            tr.drawTextCentered(gl, "Copies to ~/.local/share & creates launcher entry",
+                                w * 0.5f, topY + boxS + T.pxf(8) + T.pxf(18) + T.pxf(8) + T.pxf(7),
+                                subSt, Theme::text2);
+        }
+    };
+
     if (rows.empty()) {
         const char* emptyMsg = launcherShowHidden_ ? "No hidden applications"
                              : (fileActive && hub.fileSearch.searching()) ? "Searching files..."
@@ -482,12 +570,13 @@ void PanelManager::drawLauncher(GlRenderer& gl, TextRenderer& tr, IconCache& ico
                              : "No matching applications";
         TextStyle emptySt{T.fontFamily, T.px(12), FontWeight::Regular};
         tr.drawTextCentered(gl, emptyMsg, w * 0.5f, curY + T.pxf(24), emptySt, Theme::text3);
+        drawBottomHintAndOverlay();
         return;
     }
 
     float rowH = T.pxf(50);
     float rowStep = T.pxf(52);
-    float availH = std::max(rowH, h - curY);
+    float availH = std::max(rowH, listBottom - curY);
     int visibleRows = std::max(1, static_cast<int>(std::floor((availH + T.pxf(2)) / rowStep)));
     int maxScroll = std::max(0, static_cast<int>(rows.size()) - visibleRows);
     launcherScroll_ = std::clamp(launcherScroll_, 0, maxScroll);
@@ -539,10 +628,36 @@ void PanelManager::drawLauncher(GlRenderer& gl, TextRenderer& tr, IconCache& ico
                 tr.drawIcon(gl, "apps", boxX + boxS * 0.5f, boxY + boxS * 0.5f, T.px(18), Theme::text2);
             }
 
-            // Right action buttons: Pin + Hide (shown on hover/select, or Pin badge when pinned)
-            bool showActs = sel || hov;
+            // Right action buttons: Pin + Hide + Delete (if user-deletable)
+            bool showActs = sel || hov || (launcherDeleteArmId_ == u.app->id);
             if (showActs) {
-                Rect hideR{w - T.pxf(10) - actS, rcy - actS * 0.5f, actS, actS};
+                float rightEdge = w - T.pxf(10);
+                if (u.app->userDeletable) {
+                    bool confirming = (launcherDeleteArmId_ == u.app->id);
+                    bool delHov = (launcherHoverActionIdx_ == idx && launcherHoverActionBtn_ == 3);
+                    float delH = T.pxf(26);
+                    float delW = T.pxf(26);
+                    TextStyle delSt{T.fontFamily, T.px(10), FontWeight::Bold};
+                    if (confirming) {
+                        int dtw = 0, dth = 0;
+                        tr.measureText("Delete?", delSt, dtw, dth);
+                        delW = static_cast<float>(dtw) + T.pxf(12);
+                    }
+                    Rect delR{rightEdge - delW, rcy - delH * 0.5f, delW, delH};
+                    hit.deleteRect = delR;
+                    Color delBg = confirming ? Theme::red.withAlpha(0.28f)
+                                : (delHov ? Theme::red.withAlpha(0.18f) : Color::rgba(1, 1, 1, 0.08f));
+                    gl.drawRoundedRect(delR.x, delR.y, delW, delH, T.pxf(7), delBg);
+                    if (confirming) {
+                        tr.drawTextCentered(gl, "Delete?", delR.x + delW * 0.5f, rcy, delSt, Theme::red);
+                    } else {
+                        tr.drawIcon(gl, "delete_outline", delR.x + delW * 0.5f, rcy, T.px(14),
+                                    delHov ? Theme::red : Theme::text2);
+                    }
+                    rightEdge = delR.x - T.pxf(4);
+                }
+
+                Rect hideR{rightEdge - actS, rcy - actS * 0.5f, actS, actS};
                 Rect pinR{hideR.x - T.pxf(4) - actS, rcy - actS * 0.5f, actS, actS};
                 hit.pinOrFolderRect = pinR;
                 hit.hideOrUnhideRect = hideR;
@@ -613,7 +728,33 @@ void PanelManager::drawLauncher(GlRenderer& gl, TextRenderer& tr, IconCache& ico
                 tr.drawIcon(gl, "apps", boxX + boxS * 0.5f, boxY + boxS * 0.5f, T.px(18), Theme::text3);
             }
 
-            Rect unhideR{w - T.pxf(10) - actS, rcy - actS * 0.5f, actS, actS};
+            float rightEdge = w - T.pxf(10);
+            if (u.app->userDeletable) {
+                bool confirming = (launcherDeleteArmId_ == u.app->id);
+                bool delHov = (launcherHoverActionIdx_ == idx && launcherHoverActionBtn_ == 3);
+                float delH = T.pxf(26);
+                float delW = T.pxf(26);
+                TextStyle delSt{T.fontFamily, T.px(10), FontWeight::Bold};
+                if (confirming) {
+                    int dtw = 0, dth = 0;
+                    tr.measureText("Delete?", delSt, dtw, dth);
+                    delW = static_cast<float>(dtw) + T.pxf(12);
+                }
+                Rect delR{rightEdge - delW, rcy - delH * 0.5f, delW, delH};
+                hit.deleteRect = delR;
+                Color delBg = confirming ? Theme::red.withAlpha(0.28f)
+                            : (delHov ? Theme::red.withAlpha(0.18f) : Color::rgba(1, 1, 1, 0.08f));
+                gl.drawRoundedRect(delR.x, delR.y, delW, delH, T.pxf(7), delBg);
+                if (confirming) {
+                    tr.drawTextCentered(gl, "Delete?", delR.x + delW * 0.5f, rcy, delSt, Theme::red);
+                } else {
+                    tr.drawIcon(gl, "delete_outline", delR.x + delW * 0.5f, rcy, T.px(14),
+                                delHov ? Theme::red : Theme::text2);
+                }
+                rightEdge = delR.x - T.pxf(4);
+            }
+
+            Rect unhideR{rightEdge - actS, rcy - actS * 0.5f, actS, actS};
             hit.hideOrUnhideRect = unhideR;
             hit.rowRect.w = unhideR.x - T.pxf(4);
             rightLimit = unhideR.x - T.pxf(6);
@@ -633,6 +774,8 @@ void PanelManager::drawLauncher(GlRenderer& gl, TextRenderer& tr, IconCache& ico
 
         launcherRowHits_.push_back(std::move(hit));
     }
+
+    drawBottomHintAndOverlay();
 }
 
 // ───────────────────────── Notifications Panel (NotificationsPanel.qml) ─────────────────────────
@@ -1252,6 +1395,12 @@ bool PanelManager::onPointerMove(const std::string& panelName, float lx, float l
         int nextActIdx = -1;
         int nextActBtn = 0;
         for (const auto& rh : launcherRowHits_) {
+            if (rh.deleteRect.w > 0 && rh.deleteRect.contains(lx, ly)) {
+                nextHov = rh.index;
+                nextActIdx = rh.index;
+                nextActBtn = 3;
+                break;
+            }
             if (rh.pinOrFolderRect.w > 0 && rh.pinOrFolderRect.contains(lx, ly)) {
                 nextHov = rh.index;
                 nextActIdx = rh.index;
@@ -1410,6 +1559,20 @@ bool PanelManager::onPointerButton(const std::string& panelName, float lx, float
             return true;
         }
         for (const auto& rh : launcherRowHits_) {
+            if ((rh.kind == 0 || rh.kind == 2) && rh.deleteRect.w > 0 && rh.deleteRect.contains(lx, ly)) {
+                if (launcherDeleteArmId_ == rh.idOrPath) {
+                    launcherDeleteArmId_.clear();
+                    launcherDeleteArmTimerMs_ = 0.0;
+                    hub.apps.removeUserApp(rh.idOrPath);
+                    if (launcherShowHidden_ && hub.apps.hiddenCount() == 0) {
+                        launcherShowHidden_ = false;
+                    }
+                } else {
+                    launcherDeleteArmId_ = rh.idOrPath;
+                    launcherDeleteArmTimerMs_ = 3000.0;
+                }
+                return true;
+            }
             if (rh.kind == 0) {
                 if (rh.pinOrFolderRect.w > 0 && rh.pinOrFolderRect.contains(lx, ly)) {
                     hub.apps.togglePin(rh.idOrPath);

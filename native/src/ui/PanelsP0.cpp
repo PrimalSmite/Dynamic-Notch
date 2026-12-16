@@ -1056,8 +1056,9 @@ bool PanelManager::p0PointerButton(const std::string& panelName, float lx, float
                 return true;
             }
             if (rh.rowRect.contains(lx, ly)) {
-                hub.clipboard.copyEntry(rh.id);
+                std::string copyId = rh.id;
                 if (onRequestCollapse) onRequestCollapse();
+                hub.clipboard.copyEntry(copyId);
                 return true;
             }
         }
@@ -1192,14 +1193,16 @@ bool PanelManager::p0KeyPress(const std::string& panelName, uint32_t keysym, uin
         }
         if (keysym == XKB_KEY_Return || keysym == XKB_KEY_KP_Enter) {
             if (!res.empty() && clipSelected_ >= 0 && clipSelected_ < static_cast<int>(res.size())) {
-                hub.clipboard.copyEntry(res[static_cast<size_t>(clipSelected_)]->id);
+                std::string copyId = res[static_cast<size_t>(clipSelected_)]->id;
                 if (onRequestCollapse) onRequestCollapse();
+                hub.clipboard.copyEntry(copyId);
             }
             return true;
         }
         if (keysym == XKB_KEY_Delete && clipQuery_.empty()) {
             if (!res.empty() && clipSelected_ >= 0 && clipSelected_ < static_cast<int>(res.size())) {
-                hub.clipboard.removeEntry(res[static_cast<size_t>(clipSelected_)]->id);
+                std::string delId = res[static_cast<size_t>(clipSelected_)]->id;
+                hub.clipboard.removeEntry(delId);
             }
             return true;
         }

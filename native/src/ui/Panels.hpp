@@ -37,6 +37,7 @@ public:
     bool onPointerButton(const std::string& panelName, float lx, float ly, float w, float h, int button, bool pressed);
     bool onWheel(const std::string& panelName, float deltaY);
     bool onKeyPress(const std::string& panelName, uint32_t keysym, uint32_t modifiers, const std::string& utf8);
+    void setLauncherDragHover(bool hovering);
 
     std::function<void()> onRequestCollapse;
     std::function<void()> onRequestBackToDashboard;
@@ -117,10 +118,16 @@ private:
         Rect rowRect;
         Rect pinOrFolderRect;
         Rect hideOrUnhideRect;
+        Rect deleteRect;
     };
     std::vector<LauncherRowHit> launcherRowHits_;
     int launcherHoverActionIdx_ = -1; // row index
-    int launcherHoverActionBtn_ = 0;  // 0=none, 1=pin/folder, 2=hide/unhide
+    int launcherHoverActionBtn_ = 0;  // 0=none, 1=pin/folder, 2=hide/unhide, 3=delete
+    bool launcherDragHovering_ = false;
+    std::string launcherDeleteArmId_;
+    double launcherDeleteArmTimerMs_ = 0.0;
+    std::string launcherLastSeenStatus_;
+    double launcherStatusTimerMs_ = 0.0;
     std::string calcJustCopied_;
     double calcCopiedTimerMs_ = 0.0;
     void syncLauncherFileSearch();

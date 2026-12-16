@@ -1,10 +1,13 @@
 #pragma once
 
 #include "../core/EventLoop.hpp"
+#include <array>
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <pulse/pulseaudio.h>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace dn {
@@ -58,6 +61,18 @@ public:
     void setStreamVolume(uint32_t streamIndex, double v);
     void toggleStreamMute(uint32_t streamIndex);
 
+    // Lazy real-time Discord/call incoming + outgoing voice peak monitor (0% CPU when not in call)
+    void setCallMonitorWanted(const void* consumer, bool wanted, bool monitorIncoming,
+                              bool monitorOutgoing, const std::string& appHint = "discord");
+    bool updateCallWaveSmoothing(double dtMs);
+    float callWaveLevel(int band) const;
+    float callIncomingPeak() const { return callInPeak_.load(std::memory_order_relaxed); }
+    float callOutgoingPeak() const { return callOutPeak_.load(std::memory_order_relaxed); }
+    bool callVoiceActive() const {
+        return callInPeak_.load(std::memory_order_relaxed) > 0.015f ||
+               callOutPeak_.load(std::memory_order_relaxed) > 0.015f;
+    }
+
     // Callbacks (always invoked on main EventLoop thread)
     std::function<void()> onChanged;
     std::function<void(int dir)> onVolumeOsd; // dir: +1 up, -1 down, 0 mute/neutral
@@ -89,6 +104,11 @@ private:
 
     void scheduleRefreshLocked(bool allowOsd);
     void finishRefreshIfReadyLocked();
+    void syncCallStreamsLocked();
+    void stopCallInStreamLocked();
+    void stopCallOutStreamLocked();
+    static void onCallInRead(pa_stream* s, size_t nbytes, void* userdata);
+    static void onCallOutRead(pa_stream* s, size_t nbytes, void* userdata);
     static std::string guessSinkIcon(const std::string& name, const std::string& desc);
 
     EventLoop* loop_ = nullptr;
@@ -124,6 +144,24 @@ private:
     int activeSinkIdx_ = 0;
     std::vector<AudioSinkInfo> sinks_;
     std::vector<AudioStreamInfo> streams_;
+
+    // Call voice monitor state (PA streams accessed under pa_threaded_mainloop_lock)
+    std::unordered_set<const void*> callMonitorConsumers_;
+    bool callMonitorWanted_ = false;
+    bool callMonitorIn_ = false;
+    bool callMonitorOut_ = false;
+    std::string callAppHint_ = "discord";
+    uint32_t stagingCallSinkInputIdx_ = PA_INVALID_INDEX;
+    int stagingCallSinkInputScore_ = -1;
+    uint32_t attachedCallSinkInputIdx_ = PA_INVALID_INDEX;
+    std::string attachedCallSourceName_;
+    pa_stream* callInStream_ = nullptr;
+    pa_stream* callOutStream_ = nullptr;
+    std::atomic<float> callInPeak_{0.0f};
+    std::atomic<float> callOutPeak_{0.0f};
+    std::atomic<uint64_t> lastCallWakeMs_{0};
+    std::array<float, 4> callBarLevels_ = {0.0f, 0.0f, 0.0f, 0.0f};
+    double callWavePhaseMs_ = 0.0;
 };
 
 } // namespace dn

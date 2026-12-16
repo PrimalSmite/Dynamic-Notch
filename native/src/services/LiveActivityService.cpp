@@ -137,6 +137,7 @@ std::vector<std::string> LiveActivityService::activeItems(const ActiveInputs& in
     std::vector<std::string> list;
     if (!T.liveWingsEnabled) return list;
 
+    if (in.callActive) list.push_back("call");
     if (T.liveRecorder && in.recorderActive) list.push_back("recorder");
     if (in.submapActive) list.push_back("submap");
     if (T.liveMediaEnabled && in.hasPlayer && (in.mediaPlaying || mediaGrace_)) list.push_back("media");

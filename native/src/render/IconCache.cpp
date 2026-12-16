@@ -122,7 +122,21 @@ void IconCache::buildSearchRoots() {
         "128x128/apps",
         "256x256/apps",
         "32x32/apps",
+        "24x24/apps",
+        "22x22/apps",
         "symbolic/apps",
+        "scalable/status",
+        "symbolic/status",
+        "24x24/status",
+        "22x22/status",
+        "32x32/status",
+        "24x24/panel",
+        "22x22/panel",
+        "scalable/panel",
+        "status/24",
+        "status/22",
+        "panel/24",
+        "panel/22",
         "scalable/categories",
         "48x48/categories",
         "scalable/places",
@@ -375,6 +389,48 @@ GLuint IconCache::loadRasterToTexture(const std::string& path, int targetPx, int
 
     outW = w;
     outH = h;
+    return tex;
+}
+
+GLuint IconCache::getOrUploadRgba(const std::string& cacheKey, int width, int height, const uint8_t* rgbaPixels) {
+    if (cacheKey.empty() || width <= 0 || height <= 0 || !rgbaPixels) return 0;
+    auto it = texCache_.find(cacheKey);
+    if (it != texCache_.end()) {
+        it->second.lastUsedFrame = frameCounter_;
+        return it->second.texId;
+    }
+
+    // Premultiply straight RGBA to match GlRenderer's (GL_ONE, GL_ONE_MINUS_SRC_ALPHA)
+    size_t count = static_cast<size_t>(width) * static_cast<size_t>(height);
+    std::vector<uint8_t> premul(count * 4);
+    for (size_t i = 0; i < count; ++i) {
+        uint8_t r = rgbaPixels[i * 4 + 0];
+        uint8_t g = rgbaPixels[i * 4 + 1];
+        uint8_t b = rgbaPixels[i * 4 + 2];
+        uint8_t a = rgbaPixels[i * 4 + 3];
+        premul[i * 4 + 0] = static_cast<uint8_t>((static_cast<uint16_t>(r) * a + 127) / 255);
+        premul[i * 4 + 1] = static_cast<uint8_t>((static_cast<uint16_t>(g) * a + 127) / 255);
+        premul[i * 4 + 2] = static_cast<uint8_t>((static_cast<uint16_t>(b) * a + 127) / 255);
+        premul[i * 4 + 3] = a;
+    }
+
+    GLuint tex = 0;
+    glGenTextures(1, &tex);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, premul.data());
+    glBindTexture(GL_TEXTURE_2D, 0);
+
+    CachedImage img;
+    img.texId = tex;
+    img.width = width;
+    img.height = height;
+    img.lastUsedFrame = frameCounter_;
+    texCache_[cacheKey] = img;
     return tex;
 }
 

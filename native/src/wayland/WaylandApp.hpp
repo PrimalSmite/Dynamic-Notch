@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace dn {
@@ -102,6 +103,10 @@ private:
     void requestFrame(OutputSurface& out);
     void renderOutput(OutputSurface& out);
     void setCursorShape(uint32_t serial);
+    void ensureDataDevice();
+    void destroyOffer(wl_data_offer* offer);
+    void handleDndRead(short revents);
+    void finishDndRead();
 
     OutputSurface* findOutputBySurface(wl_surface* surf);
     OutputSurface* findOutputByBackdrop(wl_surface* surf);
@@ -148,6 +153,18 @@ public:
                                     uint32_t modsLatched, uint32_t modsLocked, uint32_t group);
     static void onKeyboardRepeatInfo(void* data, wl_keyboard* kb, int32_t rate, int32_t delay);
 
+    static void onDataOfferMime(void* data, wl_data_offer* offer, const char* mimeType);
+    static void onDataOfferSourceActions(void* data, wl_data_offer* offer, uint32_t sourceActions);
+    static void onDataOfferAction(void* data, wl_data_offer* offer, uint32_t dndAction);
+
+    static void onDataDeviceOffer(void* data, wl_data_device* dev, wl_data_offer* offer);
+    static void onDataDeviceEnter(void* data, wl_data_device* dev, uint32_t serial, wl_surface* surface,
+                                  wl_fixed_t x, wl_fixed_t y, wl_data_offer* offer);
+    static void onDataDeviceLeave(void* data, wl_data_device* dev);
+    static void onDataDeviceMotion(void* data, wl_data_device* dev, uint32_t time, wl_fixed_t x, wl_fixed_t y);
+    static void onDataDeviceDrop(void* data, wl_data_device* dev);
+    static void onDataDeviceSelection(void* data, wl_data_device* dev, wl_data_offer* offer);
+
     // ── Event Loop ──
     EventLoop loop_;
     volatile bool running_ = false;
@@ -162,6 +179,23 @@ public:
     wl_shm* shm_ = nullptr;
     wl_seat* seat_ = nullptr;
     zwlr_layer_shell_v1* layerShell_ = nullptr;
+    wl_data_device_manager* dataDeviceManager_ = nullptr;
+    uint32_t dataDeviceManagerVersion_ = 0;
+    wl_data_device* dataDevice_ = nullptr;
+
+    struct DataOfferState {
+        WaylandApp* app = nullptr;
+        wl_data_offer* offer = nullptr;
+        bool hasUriList = false;
+    };
+    std::unordered_map<wl_data_offer*, std::unique_ptr<DataOfferState>> offers_;
+    wl_data_offer* activeDndOffer_ = nullptr;
+    uint32_t activeDndSerial_ = 0;
+    OutputSurface* dndOutput_ = nullptr;
+    wl_data_offer* dndFinishingOffer_ = nullptr;
+    OutputSurface* dndDropTarget_ = nullptr;
+    int dndReadFd_ = -1;
+    std::string dndReadBuf_;
 
     wl_pointer* pointer_ = nullptr;
     wl_keyboard* keyboard_ = nullptr;

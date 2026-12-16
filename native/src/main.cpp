@@ -55,9 +55,11 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "Usage: %s ipc <command> [arg]\n", argv[0]);
             return 1;
         }
-        std::string cmd;
-        for (int i = 2; i < argc; ++i) {
-            if (i > 2) cmd += " ";
+        std::string cmd = argv[2];
+        bool useUnitSep = (cmd == "callIncoming" || cmd == "callActive" ||
+                           cmd == "callUpdate" || cmd == "callEnd");
+        for (int i = 3; i < argc; ++i) {
+            cmd += useUnitSep ? "\x1f" : " ";
             cmd += argv[i];
         }
         return dn::WaylandApp::sendIpcCommand(cmd);

@@ -22,7 +22,9 @@ void IslandWindow::showOsd(const std::string& kind, int impulseDir) {
     lastOsd_ = kind;
     osdAnimPhaseMs_ = 0.0;
 
-    if (kind == "rec_countdown") {
+    if (kind == "call") {
+        osdTimerMs_ = hub.calls.ringing() ? 0.0 : 5000.0;
+    } else if (kind == "rec_countdown") {
         osdTimerMs_ = 0.0;
         int tot = std::max(1, hub.recorder.countdownTotal());
         int left = hub.recorder.countdownLeft();
@@ -113,6 +115,12 @@ void IslandWindow::computeAmbientGlow(Color& outColor, float& outOpacity, bool& 
     float cmpOp = T.glowOpacityCompact;
 
     if (m == "osd") {
+        if (lastOsd_ == "call") {
+            outColor = (hub.calls.inCall() && hub.calls.muted()) ? Theme::red : Theme::green;
+            outOpacity = std::min(1.0f, osdOp + 0.08f);
+            outBreathing = hub.calls.ringing();
+            return;
+        }
         if (lastOsd_ == "timer_done") {
             outColor = Theme::orange;
             outOpacity = std::min(1.0f, osdOp + 0.08f);
@@ -189,6 +197,12 @@ void IslandWindow::computeAmbientGlow(Color& outColor, float& outOpacity, bool& 
         }
     }
 
+    if (hub.calls.active()) {
+        outColor = (hub.calls.inCall() && hub.calls.muted()) ? Theme::red : Theme::green;
+        outOpacity = hub.calls.ringing() ? std::min(1.0f, osdOp + 0.08f) : std::min(1.0f, cmpOp * 1.25f);
+        outBreathing = hub.calls.ringing();
+        return;
+    }
     if (hub.timers.running() && hub.timers.mode() == "timer" && hub.timers.remainSec() <= 10) {
         outColor = Theme::orange;
         outOpacity = std::min(1.0f, osdOp + 0.08f);
@@ -657,6 +671,102 @@ void IslandWindow::renderOsdView(GlRenderer& gl, TextRenderer& tr, IconCache& ic
             }
             gl.popTransform();
         }
+    } else if (lastOsd_ == "call") {
+        bool ringing = hub.calls.ringing();
+        bool muted = hub.calls.muted();
+        float avatarS = evenCeil(T.pxf(38));
+        float avatarX = T.pxf(14);
+        float avatarY = cy - avatarS * 0.5f;
+
+        if (ringing) {
+            float ringS = evenCeil(T.pxf(44));
+            float ringOp = 0.14f + 0.58f * (0.5f + 0.5f * std::sin(static_cast<float>(osdAnimPhaseMs_ / 750.0 * 3.14159)));
+            gl.drawRoundedRect(avatarX + avatarS * 0.5f - ringS * 0.5f,
+                               cy - ringS * 0.5f, ringS, ringS, ringS * 0.5f,
+                               Color(0, 0, 0, 0), T.pxf(1.5f), Theme::green.withAlpha(ringOp));
+        }
+
+        gl.drawRoundedRect(avatarX, avatarY, avatarS, avatarS, avatarS * 0.5f,
+                           Color::rgba(0.19f, 0.82f, 0.35f, 0.16f), 1.0f,
+                           Color::rgba(0.19f, 0.82f, 0.35f, 0.36f));
+        GLuint avTex = hub.calls.avatarLocalPath().empty()
+            ? 0
+            : icons.getTexture(hub.calls.avatarLocalPath(), T.px(76));
+        if (avTex != 0) {
+            gl.drawTexture(avTex, avatarX, avatarY, avatarS, avatarS, Color(1, 1, 1, 1), avatarS * 0.5f);
+        } else {
+            std::string initial = "?";
+            if (!hub.calls.caller().empty()) {
+                unsigned char c = static_cast<unsigned char>(hub.calls.caller()[0]);
+                if (c < 0x80) {
+                    initial = std::string(1, static_cast<char>(std::toupper(c)));
+                } else {
+                    // Extract first UTF-8 codepoint
+                    size_t len = 1;
+                    if ((c & 0xE0) == 0xC0) len = 2;
+                    else if ((c & 0xF0) == 0xE0) len = 3;
+                    else if ((c & 0xF8) == 0xF0) len = 4;
+                    initial = hub.calls.caller().substr(0, std::min(len, hub.calls.caller().size()));
+                }
+            }
+            TextStyle iSt{T.fontFamily, T.px(15), FontWeight::Bold};
+            tr.drawTextCentered(gl, initial, avatarX + avatarS * 0.5f, cy, iSt, Theme::green);
+        }
+
+        float btnS = evenCeil(T.pxf(36));
+        float btnGap = T.pxf(8);
+        float btn2X = bw - T.pxf(14) - btnS;
+        float btn1X = btn2X - btnGap - btnS;
+
+        // Button 1: Decline (ringing) or Mute toggle (active)
+        osdBtn1Hit_ = Rect{btn1X, cy - btnS * 0.5f, btnS, btnS};
+        bool hov1 = (hoveredOsdBtn_ == 1);
+        if (ringing) {
+            Color bg1 = hov1 ? Color::hex(0xFF5C52) : Theme::red;
+            gl.drawRoundedRect(osdBtn1Hit_.x, osdBtn1Hit_.y, btnS, btnS, btnS * 0.5f, bg1);
+            tr.drawIcon(gl, "call_end", btn1X + btnS * 0.5f, cy, T.px(18), Color(1, 1, 1, 1));
+        } else {
+            Color bg1 = muted
+                ? Color::rgba(1.0f, 0.27f, 0.23f, hov1 ? 0.36f : 0.24f)
+                : Color::rgba(1.0f, 1.0f, 1.0f, hov1 ? 0.20f : 0.12f);
+            gl.drawRoundedRect(osdBtn1Hit_.x, osdBtn1Hit_.y, btnS, btnS, btnS * 0.5f, bg1);
+            tr.drawIcon(gl, muted ? "mic_off" : "mic", btn1X + btnS * 0.5f, cy, T.px(18),
+                        muted ? Theme::red : Theme::text);
+        }
+
+        // Button 2: Accept (ringing) or Hangup (active)
+        osdBtn2Hit_ = Rect{btn2X, cy - btnS * 0.5f, btnS, btnS};
+        bool hov2 = (hoveredOsdBtn_ == 2);
+        if (ringing) {
+            Color bg2 = hov2 ? Color::hex(0x3CE065) : Theme::green;
+            gl.drawRoundedRect(osdBtn2Hit_.x, osdBtn2Hit_.y, btnS, btnS, btnS * 0.5f, bg2);
+            tr.drawIcon(gl, "call", btn2X + btnS * 0.5f, cy, T.px(18), Color(1, 1, 1, 1));
+        } else {
+            Color bg2 = hov2 ? Color::hex(0xFF5C52) : Theme::red;
+            gl.drawRoundedRect(osdBtn2Hit_.x, osdBtn2Hit_.y, btnS, btnS, btnS * 0.5f, bg2);
+            tr.drawIcon(gl, "call_end", btn2X + btnS * 0.5f, cy, T.px(18), Color(1, 1, 1, 1));
+        }
+
+        // Center text column
+        float tx = avatarX + avatarS + T.pxf(12);
+        int maxW = std::max(20, static_cast<int>(btn1X - T.pxf(10) - tx));
+        std::string topText;
+        Color topCol;
+        if (ringing) {
+            topText = !hub.calls.subtitle().empty()
+                ? hub.calls.subtitle()
+                : (hub.calls.app() + " · Incoming call");
+            topCol = Theme::text2;
+        } else {
+            topText = hub.calls.app() + " · " + hub.calls.elapsedText() + (muted ? " · Muted" : "");
+            topCol = muted ? Theme::red : Theme::green;
+        }
+        TextStyle topSt{T.fontFamily, T.px(11), FontWeight::Medium, true, 0, maxW};
+        tr.drawTextVCentered(gl, topText, tx, cy - T.pxf(9), topSt, topCol);
+
+        std::string callerText = hub.calls.caller().empty() ? "Unknown" : hub.calls.caller();
+        TextStyle botSt{T.fontFamily, T.px(14), FontWeight::Bold, false, 0, maxW};
+        tr.drawTextVCentered(gl, callerText, tx, cy + T.pxf(9), botSt, Theme::text);
     } else if (lastOsd_ == "notif") {
         const auto& n = hub.notifs.activePopup();
         gl.drawRoundedRect(T.pxf(12), cy - T.pxf(16), T.pxf(32), T.pxf(32), T.pxf(9), Theme::blue.withAlpha(0.20f));
@@ -675,11 +785,38 @@ void IslandWindow::renderOsdView(GlRenderer& gl, TextRenderer& tr, IconCache& ic
 void IslandWindow::handleOsdClick(float lx, float ly, int button) {
     auto& hub = ServiceHub::instance();
     if (button == BTN_RIGHT) {
-        if (lastOsd_ == "cpu_profile") openPanel("sysmon");
-        else collapse();
+        if (lastOsd_ == "call") {
+            hub.calls.minimizeIla();
+            osd_.clear();
+            osdTimerMs_ = 0.0;
+        } else if (lastOsd_ == "cpu_profile") {
+            openPanel("sysmon");
+        } else {
+            collapse();
+        }
         return;
     }
     if (button != BTN_LEFT) return;
+
+    if (lastOsd_ == "call") {
+        if (osdBtn1Hit_.contains(lx, ly)) {
+            if (hub.calls.ringing()) hub.calls.decline();
+            else hub.calls.toggleMute();
+            return;
+        }
+        if (osdBtn2Hit_.contains(lx, ly)) {
+            if (hub.calls.ringing()) {
+                hub.calls.accept();
+                osd_.clear();
+                osdTimerMs_ = 0.0;
+            } else {
+                hub.calls.hangup();
+            }
+            return;
+        }
+        hub.calls.focusApp();
+        return;
+    }
 
     if (lastOsd_ == "clipboard" && osdBtn1Hit_.contains(lx, ly)) {
         hub.clipboard.openLastUrl();
