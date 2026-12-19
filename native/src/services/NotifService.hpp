@@ -16,6 +16,7 @@ struct NotifItem {
     std::string summary;
     std::string body;
     std::string time;
+    int64_t timestampSec = 0;
     std::string iconPath;            // resolved: app_icon / image-path / desktop app icon
     int pixW = 0, pixH = 0;          // optional raw RGBA from image-data hint
     std::vector<uint8_t> pixRgba;
@@ -56,6 +57,7 @@ public:
 private:
     static std::string currentTimeHHMM();
     bool tryRequestName();
+    void writeLockSnapshot() const;
 
     std::unique_ptr<sdbus::IProxy> ownerWatch_;
 

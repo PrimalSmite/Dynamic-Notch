@@ -36,6 +36,7 @@ public:
     void triggerVolOvershoot(int dir);
     void toggleNotchHidden();
     bool isNotchHidden() const;
+    bool isGameOrManualHidden() const;
 
     std::string mode() const;
     bool wantsExclusiveKeyboard() const {
@@ -142,6 +143,7 @@ private:
     float compactW_ = 260.0f;
     float layoutOsdW_ = 260.0f;
     float dashW_ = 460.0f;
+    float targetBw_ = 260.0f;
     float activePanelInnerW_ = 420.0f;
     float activePanelInnerH_ = 232.0f;
     float activePanelW_ = 448.0f;

@@ -1,4 +1,5 @@
 #include "WaylandApp.hpp"
+#include "../core/ProcessUtil.hpp"
 #include "../services/ServiceHub.hpp"
 
 #include <GLES3/gl3.h>
@@ -344,6 +345,17 @@ bool WaylandApp::initShmBackdropBuffer() {
     return transparentBuf_ != nullptr;
 }
 
+bool WaylandApp::makeCurrent(EGLSurface surf) {
+    if (surf == EGL_NO_SURFACE) return false;
+    if (currentEglSurface_ == surf) return true;
+    if (!eglMakeCurrent(eglDisplay_, surf, surf, eglContext_)) {
+        currentEglSurface_ = EGL_NO_SURFACE;
+        return false;
+    }
+    currentEglSurface_ = surf;
+    return true;
+}
+
 void WaylandApp::setupOutputSurface(OutputSurface& out) {
     if (out.surface || !compositor_ || !layerShell_ || !eglReady_) return;
 
@@ -375,9 +387,9 @@ void WaylandApp::setupOutputSurface(OutputSurface& out) {
     out.eglSurface = eglCreateWindowSurface(
         eglDisplay_, eglConfig_, reinterpret_cast<EGLNativeWindowType>(out.eglWindow), nullptr);
 
-    if (!glReady_ && out.eglSurface != EGL_NO_SURFACE) {
-        if (eglMakeCurrent(eglDisplay_, out.eglSurface, out.eglSurface, eglContext_)) {
-            eglSwapInterval(eglDisplay_, 0);
+    if (out.eglSurface != EGL_NO_SURFACE && makeCurrent(out.eglSurface)) {
+        eglSwapInterval(eglDisplay_, 0);
+        if (!glReady_) {
             if (glRenderer_.init() && textRenderer_.init()) {
                 iconCache_.init();
                 glReady_ = true;
@@ -445,7 +457,10 @@ void WaylandApp::destroyOutputSurface(OutputSurface& out) {
         out.frameCallback = nullptr;
     }
     if (eglDisplay_ != EGL_NO_DISPLAY && out.eglSurface != EGL_NO_SURFACE) {
-        eglMakeCurrent(eglDisplay_, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+        if (currentEglSurface_ == out.eglSurface) {
+            eglMakeCurrent(eglDisplay_, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+            currentEglSurface_ = EGL_NO_SURFACE;
+        }
         eglDestroySurface(eglDisplay_, out.eglSurface);
         out.eglSurface = EGL_NO_SURFACE;
     }
@@ -504,6 +519,7 @@ void WaylandApp::cleanup() {
 
     if (eglDisplay_ != EGL_NO_DISPLAY) {
         eglMakeCurrent(eglDisplay_, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+        currentEglSurface_ = EGL_NO_SURFACE;
         if (eglContext_ != EGL_NO_CONTEXT) eglDestroyContext(eglDisplay_, eglContext_);
         eglTerminate(eglDisplay_);
         eglDisplay_ = EGL_NO_DISPLAY;
@@ -664,23 +680,31 @@ void WaylandApp::executeCommand(const std::string& line, std::string& outReply) 
     auto& hub = ServiceHub::instance();
     const auto& T = Theme::instance();
     OutputSurface* target = targetFocusedOutput();
+    bool singleTargetDirty = false;
 
     if (cmd == "toggle" && target) {
         target->island.toggle();
+        singleTargetDirty = true;
     } else if (cmd == "open" && !arg.empty() && target) {
         target->island.openPanel(arg);
+        singleTargetDirty = true;
     } else if (cmd == "media" && target) {
         target->island.openPanel("media");
+        singleTargetDirty = true;
     } else if (cmd == "mixer" && target) {
         target->island.openPanel("mixer");
+        singleTargetDirty = true;
     } else if (cmd == "close" || cmd == "collapse") {
         for (auto& out : outputs_) out->island.collapse();
     } else if ((cmd == "back" || cmd == "dashboard") && target) {
         target->island.backToDashboard();
+        singleTargetDirty = true;
     } else if ((cmd == "next" || cmd == "nextPanel") && target) {
         target->island.cyclePanel(1);
+        singleTargetDirty = true;
     } else if ((cmd == "prev" || cmd == "prevPanel") && target) {
         target->island.cyclePanel(-1);
+        singleTargetDirty = true;
     } else if (cmd == "volUp") {
         hub.audio.stepVolume(T.volumeStep);
     } else if (cmd == "volDown") {
@@ -780,6 +804,7 @@ void WaylandApp::executeCommand(const std::string& line, std::string& outReply) 
         hub.timers.setMode(arg);
     } else if (cmd == "osd" && !arg.empty() && target) {
         target->island.showOsd(arg, 0);
+        singleTargetDirty = true;
     } else if (cmd == "liveStart" && !arg.empty()) {
         // liveStart <id> <label> [icon] [progress]
         std::string id = arg, label = "Task", icon = "sync";
@@ -861,15 +886,24 @@ void WaylandApp::executeCommand(const std::string& line, std::string& outReply) 
         hub.hyprland.nextKeyboardLayout();
     } else if (cmd == "notif") {
         hub.notifs.triggerTestNotification();
+    } else if (cmd == "lock") {
+        proc::spawnDetachedSh("pgrep -x hyprlock >/dev/null 2>&1 || hyprlock >/dev/null 2>&1 || loginctl lock-session >/dev/null 2>&1");
     } else if (cmd == "hide" && target) {
         target->island.toggleNotchHidden();
+        singleTargetDirty = true;
     } else if (cmd == "quit" || cmd == "exit") {
         running_ = false;
     } else if (target) {
         target->island.openPanel(cmd);
+        singleTargetDirty = true;
     }
 
-    markAllDirty(true);
+    if (singleTargetDirty && target) {
+        target->needsRedraw = true;
+        target->animating = true;
+    } else {
+        markAllDirty(true);
+    }
 }
 
 void WaylandApp::updateSurfaceState(OutputSurface& out) {
@@ -882,7 +916,7 @@ void WaylandApp::updateSurfaceState(OutputSurface& out) {
     bool isOpen = kb;
     setBackdropActive(out, isOpen && !out.island.isNotchHidden());
 
-    int zone = out.island.isNotchHidden() ? 0 : Theme::instance().compactH();
+    int zone = out.island.isGameOrManualHidden() ? 0 : Theme::instance().compactH();
 
     bool committed = false;
     if (rx != out.lastInputX || ry != out.lastInputY || rw != out.lastInputW || rh != out.lastInputH) {
@@ -931,13 +965,14 @@ void WaylandApp::updateSurfaceState(OutputSurface& out) {
 void WaylandApp::requestFrame(OutputSurface& out) {
     if (out.frameCallback || !out.surface) return;
     out.frameCallback = wl_surface_frame(out.surface);
+    out.frameCallbackSentNs = EventLoop::monotonicNs();
     wl_callback_add_listener(out.frameCallback, &kFrameListener, &out);
 }
 
 void WaylandApp::renderOutput(OutputSurface& out) {
     if (!out.configured || !glReady_ || out.eglSurface == EGL_NO_SURFACE) return;
 
-    if (!eglMakeCurrent(eglDisplay_, out.eglSurface, out.eglSurface, eglContext_)) return;
+    if (!makeCurrent(out.eglSurface)) return;
 
     if (textCacheDirty_) {
         textRenderer_.clearCache();
@@ -946,13 +981,22 @@ void WaylandApp::renderOutput(OutputSurface& out) {
 
     uint64_t nowNs = EventLoop::monotonicNs();
     double dtMs = static_cast<double>(nowNs - out.lastFrameNs) / 1e6;
-    if (dtMs < 0.0) dtMs = 4.0;
-    else if (dtMs > 100.0) dtMs = 4.0; // gentle wake from idle instead of 16.7ms jump on frame 0
+    double frameMs = out.refreshIntervalMs();
+    if (!out.wasAnimating) {
+        // Waking from idle (even after 30-95ms): never jump frame 0 of a new animation.
+        dtMs = std::min(std::max(dtMs, 0.0), std::min(frameMs, 5.0));
+        if (dtMs <= 0.0) dtMs = std::min(frameMs, 4.0);
+    } else if (dtMs <= 0.0) {
+        dtMs = std::min(frameMs, 4.0);
+    } else if (dtMs > 33.3) {
+        dtMs = 33.3; // prevent huge teleport spikes on hiccups
+    }
     out.lastFrameNs = nowNs;
 
     textRenderer_.setRenderScale(out.lastBufferScale);
     bool islandActive = out.island.update(textRenderer_, dtMs);
     out.animating = islandActive;
+    out.wasAnimating = islandActive;
 
     updateSurfaceState(out);
 
@@ -962,9 +1006,7 @@ void WaylandApp::renderOutput(OutputSurface& out) {
     out.island.render(glRenderer_, textRenderer_, iconCache_, out.surfaceW, out.surfaceH);
     glRenderer_.endFrame();
 
-    if (out.animating) {
-        requestFrame(out);
-    }
+    requestFrame(out);
 
     eglSwapBuffers(eglDisplay_, out.eglSurface);
     out.needsRedraw = false;
@@ -995,18 +1037,21 @@ int WaylandApp::run() {
         ServiceHub::instance().syncDbusPoll();
 
         // Compute poll timeout:
-        // - 0ms if any configured output needs immediate redraw without pending frame callback
-        // - 80ms safety fallback if animating (never beat 60Hz/16.67ms vsync frame callbacks!)
+        // - 0ms if any animating/dirty configured output has no pending frame callback
+        // - up to 80ms remaining safety fallback if animating/dirty with a pending frame callback
         // - -1 (infinite sleep!) when completely idle -> true ~0.0% idle CPU
         int maxTimeoutMs = -1;
+        uint64_t nowNs = EventLoop::monotonicNs();
         for (const auto& out : outputs_) {
             if (!out->configured) continue;
-            if (out->needsRedraw && !out->frameCallback) {
-                maxTimeoutMs = 0;
-                break;
-            }
-            if (out->animating) {
-                maxTimeoutMs = 80;
+            if (out->animating || out->needsRedraw) {
+                if (!out->frameCallback) {
+                    maxTimeoutMs = 0;
+                    break;
+                }
+                int64_t elapsedMs = static_cast<int64_t>((nowNs - out->frameCallbackSentNs) / 1000000ULL);
+                int remMs = (elapsedMs >= 80) ? 0 : static_cast<int>(80 - elapsedMs);
+                maxTimeoutMs = (maxTimeoutMs < 0) ? remMs : std::min(maxTimeoutMs, remMs);
             }
         }
 
@@ -1021,16 +1066,18 @@ int WaylandApp::run() {
         }
         if (!running_) break;
 
+        uint64_t afterNs = EventLoop::monotonicNs();
         for (auto& out : outputs_) {
             if (!out->configured) continue;
-            if (out->needsRedraw && !out->frameCallback) {
-                renderOutput(*out);
-            } else if (ret == 0 && out->animating) {
-                if (out->frameCallback) {
+            if (out->animating || out->needsRedraw) {
+                if (!out->frameCallback) {
+                    renderOutput(*out);
+                } else if (afterNs >= out->frameCallbackSentNs &&
+                           (afterNs - out->frameCallbackSentNs) >= 80000000ULL) {
                     wl_callback_destroy(out->frameCallback);
                     out->frameCallback = nullptr;
+                    renderOutput(*out);
                 }
-                renderOutput(*out);
             }
         }
     }
@@ -1108,11 +1155,12 @@ void WaylandApp::onRegistryRemove(void* data, wl_registry* /*reg*/, uint32_t nam
 void WaylandApp::onOutputGeometry(void*, wl_output*, int32_t, int32_t, int32_t, int32_t,
                                   int32_t, const char*, const char*, int32_t) {}
 
-void WaylandApp::onOutputMode(void* data, wl_output* /*out*/, uint32_t flags, int32_t w, int32_t h, int32_t /*refresh*/) {
+void WaylandApp::onOutputMode(void* data, wl_output* /*out*/, uint32_t flags, int32_t w, int32_t h, int32_t refresh) {
     auto* os = static_cast<OutputSurface*>(data);
     if ((flags & WL_OUTPUT_MODE_CURRENT) && w > 0 && h > 0) {
         os->outputW = w;
         os->outputH = h;
+        if (refresh > 0) os->refreshMHz = refresh;
     }
 }
 
@@ -1179,9 +1227,6 @@ void WaylandApp::onFrameDone(void* data, wl_callback* cb, uint32_t /*time*/) {
     if (os->frameCallback == cb) {
         wl_callback_destroy(cb);
         os->frameCallback = nullptr;
-    }
-    if (os->animating || os->needsRedraw) {
-        os->app->renderOutput(*os);
     }
 }
 

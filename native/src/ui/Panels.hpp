@@ -101,6 +101,7 @@ private:
     std::string launcherQuery_;
     int launcherSelected_ = 0;
     int launcherScroll_ = 0;
+    SpringValue launcherScrollPos_{0.0, 0.005};
     int launcherHovered_ = -1;
     bool launcherFilesOnly_ = false;
     bool launcherShowHidden_ = false;

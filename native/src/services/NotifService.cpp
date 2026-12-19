@@ -2,10 +2,59 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <ctime>
+#include <fstream>
 #include <map>
+#include <unistd.h>
 
 namespace dn {
+
+static std::string escapeJsonStr(const std::string& s) {
+    std::string out;
+    out.reserve(s.size() + 8);
+    for (unsigned char c : s) {
+        switch (c) {
+            case '"': out += "\\\""; break;
+            case '\\': out += "\\\\"; break;
+            case '\n': out += "\\n"; break;
+            case '\r': out += "\\r"; break;
+            case '\t': out += "\\t"; break;
+            default:
+                if (c < 0x20) {
+                    char buf[8];
+                    std::snprintf(buf, sizeof(buf), "\\u%04x", c);
+                    out += buf;
+                } else {
+                    out.push_back(static_cast<char>(c));
+                }
+                break;
+        }
+    }
+    return out;
+}
+
+void NotifService::writeLockSnapshot() const {
+    const char* run = std::getenv("XDG_RUNTIME_DIR");
+    std::string dir = (run && *run) ? std::string(run) : ("/run/user/" + std::to_string(getuid()));
+    std::string path = dir + "/dynamic-notch-notifs.json";
+    std::string tmp = path + ".tmp";
+
+    std::ofstream f(tmp, std::ios::trunc);
+    if (!f) return;
+    f << "[";
+    const size_t count = std::min<size_t>(5, notifs_.size());
+    for (size_t i = 0; i < count; ++i) {
+        const auto& n = notifs_[i];
+        if (i > 0) f << ",";
+        f << "{\"appName\":\"" << escapeJsonStr(n.appName)
+          << "\",\"icon\":\"" << escapeJsonStr(n.iconPath)
+          << "\",\"time\":" << n.timestampSec << "}";
+    }
+    f << "]\n";
+    f.close();
+    std::rename(tmp.c_str(), path.c_str());
+}
 
 NotifService::~NotifService() {
     shutdown();
@@ -64,6 +113,7 @@ bool NotifService::init(sdbus::IConnection& conn) {
                     item.summary = summary;
                     item.body = body;
                     item.time = currentTimeHHMM();
+                    item.timestampSec = static_cast<int64_t>(std::time(nullptr));
 
                     auto hintStr = [&](const char* k) -> std::string {
                         auto it = hints.find(k);
@@ -126,6 +176,7 @@ bool NotifService::init(sdbus::IConnection& conn) {
                     if (!dnd_ && onPopupNotif) {
                         onPopupNotif();
                     }
+                    writeLockSnapshot();
                     if (onChanged) onChanged();
                     return id;
                 }),
@@ -158,6 +209,7 @@ bool NotifService::init(sdbus::IConnection& conn) {
         std::fprintf(stderr, "NotifService: org.freedesktop.Notifications is held by another daemon; "
                              "will take over when it exits\n");
     }
+    writeLockSnapshot();
     return registered_;
 }
 
@@ -197,6 +249,7 @@ void NotifService::dismissNotif(uint32_t id) {
                     .withArguments(id, static_cast<uint32_t>(2)); // 2 = dismissed by user
             } catch (...) {}
         }
+        writeLockSnapshot();
         if (onChanged) onChanged();
     }
 }
@@ -205,6 +258,7 @@ void NotifService::clearAll() {
     if (notifs_.empty() && unread_ == 0) return;
     notifs_.clear();
     unread_ = 0;
+    writeLockSnapshot();
     if (onChanged) onChanged();
 }
 
@@ -215,11 +269,13 @@ void NotifService::triggerTestNotification() {
     item.summary = "Native C++20 Notification";
     item.body = "Real D-Bus notification pipeline active.";
     item.time = currentTimeHHMM();
+    item.timestampSec = static_cast<int64_t>(std::time(nullptr));
     notifs_.insert(notifs_.begin(), item);
     if (notifs_.size() > 50) notifs_.resize(50);
     unread_++;
     activePopup_ = item;
     if (!dnd_ && onPopupNotif) onPopupNotif();
+    writeLockSnapshot();
     if (onChanged) onChanged();
 }
 

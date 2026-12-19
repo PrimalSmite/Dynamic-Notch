@@ -398,6 +398,59 @@ bool GlRenderer::init() {
     texProg_   = linkProgram(kQuadVS, kTexFS);
     blurProg_  = linkProgram(kQuadVS, kBlurFS);
 
+    notchLocs_.uRect      = glGetUniformLocation(notchProg_, "uRect");
+    notchLocs_.uViewport  = glGetUniformLocation(notchProg_, "uViewport");
+    notchLocs_.uRadii     = glGetUniformLocation(notchProg_, "uRadii");
+    notchLocs_.uColor     = glGetUniformLocation(notchProg_, "uColor");
+    notchLocs_.uGlowColor = glGetUniformLocation(notchProg_, "uGlowColor");
+    notchLocs_.uGlowWidth = glGetUniformLocation(notchProg_, "uGlowWidth");
+    notchLocs_.uGlowFull  = glGetUniformLocation(notchProg_, "uGlowFull");
+
+    rectLocs_.uRect        = glGetUniformLocation(rectProg_, "uRect");
+    rectLocs_.uBox         = glGetUniformLocation(rectProg_, "uBox");
+    rectLocs_.uViewport    = glGetUniformLocation(rectProg_, "uViewport");
+    rectLocs_.uRadius      = glGetUniformLocation(rectProg_, "uRadius");
+    rectLocs_.uBorderW     = glGetUniformLocation(rectProg_, "uBorderW");
+    rectLocs_.uFillColor   = glGetUniformLocation(rectProg_, "uFillColor");
+    rectLocs_.uBorderColor = glGetUniformLocation(rectProg_, "uBorderColor");
+    rectLocs_.uClipRect    = glGetUniformLocation(rectProg_, "uClipRect");
+    rectLocs_.uClipBotRad  = glGetUniformLocation(rectProg_, "uClipBotRad");
+
+    ringLocs_.uRect       = glGetUniformLocation(ringProg_, "uRect");
+    ringLocs_.uViewport   = glGetUniformLocation(ringProg_, "uViewport");
+    ringLocs_.uMode       = glGetUniformLocation(ringProg_, "uMode");
+    ringLocs_.uGeom       = glGetUniformLocation(ringProg_, "uGeom");
+    ringLocs_.uArc        = glGetUniformLocation(ringProg_, "uArc");
+    ringLocs_.uFillColor  = glGetUniformLocation(ringProg_, "uFillColor");
+    ringLocs_.uTrackColor = glGetUniformLocation(ringProg_, "uTrackColor");
+    ringLocs_.uClipRect   = glGetUniformLocation(ringProg_, "uClipRect");
+    ringLocs_.uClipBotRad = glGetUniformLocation(ringProg_, "uClipBotRad");
+
+    texLocs_.uTex          = glGetUniformLocation(texProg_, "uTex");
+    texLocs_.uRect         = glGetUniformLocation(texProg_, "uRect");
+    texLocs_.uViewport     = glGetUniformLocation(texProg_, "uViewport");
+    texLocs_.uCornerRadius = glGetUniformLocation(texProg_, "uCornerRadius");
+    texLocs_.uTint         = glGetUniformLocation(texProg_, "uTint");
+    texLocs_.uFlipY        = glGetUniformLocation(texProg_, "uFlipY");
+    texLocs_.uGlyphGamma   = glGetUniformLocation(texProg_, "uGlyphGamma");
+    texLocs_.uClipRect     = glGetUniformLocation(texProg_, "uClipRect");
+    texLocs_.uClipBotRad   = glGetUniformLocation(texProg_, "uClipBotRad");
+
+    blurLocs_.uTex        = glGetUniformLocation(blurProg_, "uTex");
+    blurLocs_.uRect       = glGetUniformLocation(blurProg_, "uRect");
+    blurLocs_.uViewport   = glGetUniformLocation(blurProg_, "uViewport");
+    blurLocs_.uDirection  = glGetUniformLocation(blurProg_, "uDirection");
+    blurLocs_.uAlpha      = glGetUniformLocation(blurProg_, "uAlpha");
+    blurLocs_.uClipRect   = glGetUniformLocation(blurProg_, "uClipRect");
+    blurLocs_.uClipBotRad = glGetUniformLocation(blurProg_, "uClipBotRad");
+
+    glUseProgram(texProg_);
+    glUniform1i(texLocs_.uTex, 0);
+    glUseProgram(blurProg_);
+    glUniform1i(blurLocs_.uTex, 0);
+    glUseProgram(0);
+    boundProg_ = 0;
+
     const float unitQuad[] = {
         0.0f, 0.0f,
         1.0f, 0.0f,
@@ -459,6 +512,20 @@ void GlRenderer::ensureFboSize(int w, int h) {
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 
+void GlRenderer::useProgram(GLuint prog) {
+    if (boundProg_ != prog) {
+        glUseProgram(prog);
+        boundProg_ = prog;
+    }
+}
+
+void GlRenderer::bindQuadVao() {
+    if (!vaoBound_) {
+        glBindVertexArray(vao_);
+        vaoBound_ = true;
+    }
+}
+
 void GlRenderer::beginFrame(int logicalW, int logicalH, int bufferScale) {
     int sc = std::max(1, bufferScale);
     bufferScale_ = sc;
@@ -466,6 +533,8 @@ void GlRenderer::beginFrame(int logicalW, int logicalH, int bufferScale) {
     vpH_ = logicalH * sc;
     activeTargetW_ = vpW_;
     activeTargetH_ = vpH_;
+    boundProg_ = 0;
+    vaoBound_ = false;
 
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glViewport(0, 0, vpW_, vpH_);
@@ -484,7 +553,14 @@ void GlRenderer::beginFrame(int logicalW, int logicalH, int bufferScale) {
 }
 
 void GlRenderer::endFrame() {
-    glBindVertexArray(0);
+    if (vaoBound_) {
+        glBindVertexArray(0);
+        vaoBound_ = false;
+    }
+    if (boundProg_ != 0) {
+        glUseProgram(0);
+        boundProg_ = 0;
+    }
 }
 
 void GlRenderer::pushTransform(float translateX, float translateY, float scaleX, float scaleY,
@@ -556,18 +632,18 @@ void GlRenderer::drawNotchShape(float x, float y, float bodyW, float bodyH,
     float sr = std::clamp(radius * tr.sx, 0.0f, std::min(bodyW * tr.sx * 0.5f, sh * 0.5f));
     float sf = fillet * tr.sx;
 
-    glUseProgram(notchProg_);
-    glUniform4f(glGetUniformLocation(notchProg_, "uRect"), sx, sy, totalW, sh);
-    glUniform2f(glGetUniformLocation(notchProg_, "uViewport"),
+    useProgram(notchProg_);
+    glUniform4f(notchLocs_.uRect, sx, sy, totalW, sh);
+    glUniform2f(notchLocs_.uViewport,
                 static_cast<float>(activeTargetW_), static_cast<float>(activeTargetH_));
-    glUniform2f(glGetUniformLocation(notchProg_, "uRadii"), sr, sf);
-    glUniform4f(glGetUniformLocation(notchProg_, "uColor"), color.r, color.g, color.b, finalAlpha);
-    glUniform4f(glGetUniformLocation(notchProg_, "uGlowColor"),
+    glUniform2f(notchLocs_.uRadii, sr, sf);
+    glUniform4f(notchLocs_.uColor, color.r, color.g, color.b, finalAlpha);
+    glUniform4f(notchLocs_.uGlowColor,
                 glowColor.r, glowColor.g, glowColor.b, std::clamp(glowOpacity * tr.alpha, 0.0f, 1.0f));
-    glUniform1f(glGetUniformLocation(notchProg_, "uGlowWidth"), Theme::instance().glowWidthPx * tr.sx);
-    glUniform1i(glGetUniformLocation(notchProg_, "uGlowFull"), glowFull ? 1 : 0);
+    glUniform1f(notchLocs_.uGlowWidth, Theme::instance().glowWidthPx * tr.sx);
+    glUniform1i(notchLocs_.uGlowFull, glowFull ? 1 : 0);
 
-    glBindVertexArray(vao_);
+    bindQuadVao();
     glDrawArrays(GL_TRIANGLES, 0, 6);
 }
 
@@ -590,22 +666,22 @@ void GlRenderer::drawRoundedRect(float x, float y, float w, float h,
     if (sx + sw + kAaPad < clip.x || sx - kAaPad > clip.x + clip.w ||
         sy + sh + kAaPad < clip.y || sy - kAaPad > clip.y + clip.h) return;
 
-    glUseProgram(rectProg_);
-    glUniform4f(glGetUniformLocation(rectProg_, "uRect"),
+    useProgram(rectProg_);
+    glUniform4f(rectLocs_.uRect,
                 sx - kAaPad, sy - kAaPad, sw + kAaPad * 2.0f, sh + kAaPad * 2.0f);
-    glUniform4f(glGetUniformLocation(rectProg_, "uBox"), sx, sy, sw, sh);
-    glUniform2f(glGetUniformLocation(rectProg_, "uViewport"),
+    glUniform4f(rectLocs_.uBox, sx, sy, sw, sh);
+    glUniform2f(rectLocs_.uViewport,
                 static_cast<float>(activeTargetW_), static_cast<float>(activeTargetH_));
-    glUniform1f(glGetUniformLocation(rectProg_, "uRadius"), sr);
-    glUniform1f(glGetUniformLocation(rectProg_, "uBorderW"), sbw);
-    glUniform4f(glGetUniformLocation(rectProg_, "uFillColor"),
+    glUniform1f(rectLocs_.uRadius, sr);
+    glUniform1f(rectLocs_.uBorderW, sbw);
+    glUniform4f(rectLocs_.uFillColor,
                 fillColor.r, fillColor.g, fillColor.b, fillColor.a * tr.alpha);
-    glUniform4f(glGetUniformLocation(rectProg_, "uBorderColor"),
+    glUniform4f(rectLocs_.uBorderColor,
                 borderColor.r, borderColor.g, borderColor.b, borderColor.a * tr.alpha);
-    glUniform4f(glGetUniformLocation(rectProg_, "uClipRect"), clip.x, clip.y, clip.w, clip.h);
-    glUniform1f(glGetUniformLocation(rectProg_, "uClipBotRad"), clip.bottomRadius);
+    glUniform4f(rectLocs_.uClipRect, clip.x, clip.y, clip.w, clip.h);
+    glUniform1f(rectLocs_.uClipBotRad, clip.bottomRadius);
 
-    glBindVertexArray(vao_);
+    bindQuadVao();
     glDrawArrays(GL_TRIANGLES, 0, 6);
 }
 
@@ -635,21 +711,21 @@ void GlRenderer::drawProgressRing(float cx, float cy, float radius, float stroke
     float startRad = startDeg * kDegToRad;
     float sweepRad = std::clamp(sweepDeg, 0.0f, 360.0f) * kDegToRad;
 
-    glUseProgram(ringProg_);
-    glUniform4f(glGetUniformLocation(ringProg_, "uRect"), scx - pad, scy - pad, pad * 2.0f, pad * 2.0f);
-    glUniform2f(glGetUniformLocation(ringProg_, "uViewport"),
+    useProgram(ringProg_);
+    glUniform4f(ringLocs_.uRect, scx - pad, scy - pad, pad * 2.0f, pad * 2.0f);
+    glUniform2f(ringLocs_.uViewport,
                 static_cast<float>(activeTargetW_), static_cast<float>(activeTargetH_));
-    glUniform1i(glGetUniformLocation(ringProg_, "uMode"), 0);
-    glUniform4f(glGetUniformLocation(ringProg_, "uGeom"), scx, scy, midR, ssw * 0.5f);
-    glUniform2f(glGetUniformLocation(ringProg_, "uArc"), startRad, sweepRad);
-    glUniform4f(glGetUniformLocation(ringProg_, "uFillColor"),
+    glUniform1i(ringLocs_.uMode, 0);
+    glUniform4f(ringLocs_.uGeom, scx, scy, midR, ssw * 0.5f);
+    glUniform2f(ringLocs_.uArc, startRad, sweepRad);
+    glUniform4f(ringLocs_.uFillColor,
                 fillColor.r, fillColor.g, fillColor.b, fillColor.a * tr.alpha);
-    glUniform4f(glGetUniformLocation(ringProg_, "uTrackColor"),
+    glUniform4f(ringLocs_.uTrackColor,
                 trackColor.r, trackColor.g, trackColor.b, trackColor.a * tr.alpha);
-    glUniform4f(glGetUniformLocation(ringProg_, "uClipRect"), clip.x, clip.y, clip.w, clip.h);
-    glUniform1f(glGetUniformLocation(ringProg_, "uClipBotRad"), clip.bottomRadius);
+    glUniform4f(ringLocs_.uClipRect, clip.x, clip.y, clip.w, clip.h);
+    glUniform1f(ringLocs_.uClipBotRad, clip.bottomRadius);
 
-    glBindVertexArray(vao_);
+    bindQuadVao();
     glDrawArrays(GL_TRIANGLES, 0, 6);
 }
 
@@ -671,20 +747,20 @@ void GlRenderer::drawLineSegment(float x1, float y1, float x2, float y2,
     const ClipBox& clip = clipStack_.back();
     if (maxX < clip.x || minX > clip.x + clip.w || maxY < clip.y || minY > clip.y + clip.h) return;
 
-    glUseProgram(ringProg_);
-    glUniform4f(glGetUniformLocation(ringProg_, "uRect"), minX, minY, maxX - minX, maxY - minY);
-    glUniform2f(glGetUniformLocation(ringProg_, "uViewport"),
+    useProgram(ringProg_);
+    glUniform4f(ringLocs_.uRect, minX, minY, maxX - minX, maxY - minY);
+    glUniform2f(ringLocs_.uViewport,
                 static_cast<float>(activeTargetW_), static_cast<float>(activeTargetH_));
-    glUniform1i(glGetUniformLocation(ringProg_, "uMode"), 1);
-    glUniform4f(glGetUniformLocation(ringProg_, "uGeom"), sx1, sy1, sx2, sy2);
-    glUniform2f(glGetUniformLocation(ringProg_, "uArc"), halfT, 0.0f);
-    glUniform4f(glGetUniformLocation(ringProg_, "uFillColor"),
+    glUniform1i(ringLocs_.uMode, 1);
+    glUniform4f(ringLocs_.uGeom, sx1, sy1, sx2, sy2);
+    glUniform2f(ringLocs_.uArc, halfT, 0.0f);
+    glUniform4f(ringLocs_.uFillColor,
                 color.r, color.g, color.b, color.a * tr.alpha);
-    glUniform4f(glGetUniformLocation(ringProg_, "uTrackColor"), 0.0f, 0.0f, 0.0f, 0.0f);
-    glUniform4f(glGetUniformLocation(ringProg_, "uClipRect"), clip.x, clip.y, clip.w, clip.h);
-    glUniform1f(glGetUniformLocation(ringProg_, "uClipBotRad"), clip.bottomRadius);
+    glUniform4f(ringLocs_.uTrackColor, 0.0f, 0.0f, 0.0f, 0.0f);
+    glUniform4f(ringLocs_.uClipRect, clip.x, clip.y, clip.w, clip.h);
+    glUniform1f(ringLocs_.uClipBotRad, clip.bottomRadius);
 
-    glBindVertexArray(vao_);
+    bindQuadVao();
     glDrawArrays(GL_TRIANGLES, 0, 6);
 }
 
@@ -719,22 +795,21 @@ void GlRenderer::drawTexture(GLuint texId, float x, float y, float w, float h,
     const ClipBox& clip = clipStack_.back();
     if (sx + sw < clip.x || sx > clip.x + clip.w || sy + sh < clip.y || sy > clip.y + clip.h) return;
 
-    glUseProgram(texProg_);
+    useProgram(texProg_);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, texId);
     glBindSampler(0, is1to1 ? nearestSampler_ : linearSampler_);
-    glUniform1i(glGetUniformLocation(texProg_, "uTex"), 0);
-    glUniform4f(glGetUniformLocation(texProg_, "uRect"), sx, sy, sw, sh);
-    glUniform2f(glGetUniformLocation(texProg_, "uViewport"),
+    glUniform4f(texLocs_.uRect, sx, sy, sw, sh);
+    glUniform2f(texLocs_.uViewport,
                 static_cast<float>(activeTargetW_), static_cast<float>(activeTargetH_));
-    glUniform1f(glGetUniformLocation(texProg_, "uCornerRadius"), sr);
-    glUniform4f(glGetUniformLocation(texProg_, "uTint"), tint.r, tint.g, tint.b, finalAlpha);
-    glUniform1i(glGetUniformLocation(texProg_, "uFlipY"), 0);
-    glUniform1f(glGetUniformLocation(texProg_, "uGlyphGamma"), isGlyph ? Theme::instance().textGamma : 1.0f);
-    glUniform4f(glGetUniformLocation(texProg_, "uClipRect"), clip.x, clip.y, clip.w, clip.h);
-    glUniform1f(glGetUniformLocation(texProg_, "uClipBotRad"), clip.bottomRadius);
+    glUniform1f(texLocs_.uCornerRadius, sr);
+    glUniform4f(texLocs_.uTint, tint.r, tint.g, tint.b, finalAlpha);
+    glUniform1i(texLocs_.uFlipY, 0);
+    glUniform1f(texLocs_.uGlyphGamma, isGlyph ? Theme::instance().textGamma : 1.0f);
+    glUniform4f(texLocs_.uClipRect, clip.x, clip.y, clip.w, clip.h);
+    glUniform1f(texLocs_.uClipBotRad, clip.bottomRadius);
 
-    glBindVertexArray(vao_);
+    bindQuadVao();
     glDrawArrays(GL_TRIANGLES, 0, 6);
     glBindSampler(0, 0);
 }
@@ -792,22 +867,21 @@ void GlRenderer::endMorphLayer(float x, float y, int width, int height,
         glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
         glClear(GL_COLOR_BUFFER_BIT);
 
-        glUseProgram(blurProg_);
+        useProgram(blurProg_);
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, texA_);
-        glUniform1i(glGetUniformLocation(blurProg_, "uTex"), 0);
-        glUniform4f(glGetUniformLocation(blurProg_, "uRect"), 0.0f, 0.0f,
+        glUniform4f(blurLocs_.uRect, 0.0f, 0.0f,
                     static_cast<float>(width), static_cast<float>(height));
-        glUniform2f(glGetUniformLocation(blurProg_, "uViewport"),
+        glUniform2f(blurLocs_.uViewport,
                     static_cast<float>(width), static_cast<float>(height));
-        glUniform2f(glGetUniformLocation(blurProg_, "uDirection"),
+        glUniform2f(blurLocs_.uDirection,
                     blurRadius / static_cast<float>(fboW_), 0.0f);
-        glUniform1f(glGetUniformLocation(blurProg_, "uAlpha"), 1.0f);
-        glUniform4f(glGetUniformLocation(blurProg_, "uClipRect"), 0.0f, 0.0f,
+        glUniform1f(blurLocs_.uAlpha, 1.0f);
+        glUniform4f(blurLocs_.uClipRect, 0.0f, 0.0f,
                     static_cast<float>(width), static_cast<float>(height));
-        glUniform1f(glGetUniformLocation(blurProg_, "uClipBotRad"), 0.0f);
+        glUniform1f(blurLocs_.uClipBotRad, 0.0f);
 
-        glBindVertexArray(vao_);
+        bindQuadVao();
         glDrawArrays(GL_TRIANGLES, 0, 6);
     }
 
@@ -825,24 +899,22 @@ void GlRenderer::endMorphLayer(float x, float y, int width, int height,
     float sw = static_cast<float>(width) * scale * tr.sx;
     float sh = static_cast<float>(height) * scale * tr.sy;
 
-    // Because glViewport(0, 0, width, height) wrote to the bottom-left (0..width, 0..height) of texA_/texB_
-    // which has total dimensions (fboW_, fboH_), let's adjust or ensure fboW_ == width, fboH_ == height
-    // or useblurProg_ with UV scaling. Even simpler: resize texA_/texB_ to exact (width, height) when changed!
-    glUseProgram(blurProg_);
+    useProgram(blurProg_);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, (blurRadius > 0.15f) ? texB_ : texA_);
-    glUniform1i(glGetUniformLocation(blurProg_, "uTex"), 0);
-    glUniform4f(glGetUniformLocation(blurProg_, "uRect"), sx, sy, sw, sh);
-    glUniform2f(glGetUniformLocation(blurProg_, "uViewport"),
+    glUniform4f(blurLocs_.uRect, sx, sy, sw, sh);
+    glUniform2f(blurLocs_.uViewport,
                 static_cast<float>(vpW_), static_cast<float>(vpH_));
-    glUniform2f(glGetUniformLocation(blurProg_, "uDirection"),
+    glUniform2f(blurLocs_.uDirection,
                 0.0f, (blurRadius > 0.15f) ? (blurRadius / static_cast<float>(fboH_)) : 0.0f);
-    glUniform1f(glGetUniformLocation(blurProg_, "uAlpha"), finalAlpha);
-    glUniform4f(glGetUniformLocation(blurProg_, "uClipRect"), clip.x, clip.y, clip.w, clip.h);
-    glUniform1f(glGetUniformLocation(blurProg_, "uClipBotRad"), clip.bottomRadius);
+    glUniform1f(blurLocs_.uAlpha, finalAlpha);
+    glUniform4f(blurLocs_.uClipRect, clip.x, clip.y, clip.w, clip.h);
+    glUniform1f(blurLocs_.uClipBotRad, clip.bottomRadius);
 
-    glBindVertexArray(vao_);
+    bindQuadVao();
     glDrawArrays(GL_TRIANGLES, 0, 6);
+    boundProg_ = 0;
+    vaoBound_ = false;
 }
 
 } // namespace dn

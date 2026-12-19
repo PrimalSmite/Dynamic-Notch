@@ -38,7 +38,12 @@ struct OutputSurface {
     std::string name;
     int outputW = 1920;
     int outputH = 1080;
+    int refreshMHz = 60000;
     int scale = 1;
+
+    double refreshIntervalMs() const {
+        return refreshMHz > 0 ? (1000000.0 / static_cast<double>(refreshMHz)) : 16.6667;
+    }
 
     // Main overlay notch surface
     wl_surface* surface = nullptr;
@@ -57,6 +62,8 @@ struct OutputSurface {
     bool configured = false;
     bool needsRedraw = true;
     bool animating = true;
+    bool wasAnimating = false;
+    uint64_t frameCallbackSentNs = 0;
 
     // Cached layer-surface state
     int lastInputX = -1;
@@ -215,6 +222,9 @@ public:
     EGLDisplay eglDisplay_ = EGL_NO_DISPLAY;
     EGLContext eglContext_ = EGL_NO_CONTEXT;
     EGLConfig eglConfig_ = nullptr;
+    EGLSurface currentEglSurface_ = EGL_NO_SURFACE;
+
+    bool makeCurrent(EGLSurface surf);
 
     // ── Per-Monitor Outputs ──
     std::vector<std::unique_ptr<OutputSurface>> outputs_;

@@ -311,8 +311,9 @@ void MediaService::togglePlay() {
     if (players_.empty()) return;
     try {
         players_[static_cast<size_t>(activeIdx_)].proxy
-            ->callMethodAsync("PlayPause")
-            .onInterface("org.mpris.MediaPlayer2.Player");
+            ->callMethod("PlayPause")
+            .onInterface("org.mpris.MediaPlayer2.Player")
+            .dontExpectReply();
     } catch (...) {}
 }
 
@@ -322,8 +323,9 @@ void MediaService::nextTrack() {
     if (onSkipRequested) onSkipRequested(1);
     try {
         players_[static_cast<size_t>(activeIdx_)].proxy
-            ->callMethodAsync("Next")
-            .onInterface("org.mpris.MediaPlayer2.Player");
+            ->callMethod("Next")
+            .onInterface("org.mpris.MediaPlayer2.Player")
+            .dontExpectReply();
     } catch (...) {}
 }
 
@@ -333,8 +335,9 @@ void MediaService::prevTrack() {
     if (onSkipRequested) onSkipRequested(-1);
     try {
         players_[static_cast<size_t>(activeIdx_)].proxy
-            ->callMethodAsync("Previous")
-            .onInterface("org.mpris.MediaPlayer2.Player");
+            ->callMethod("Previous")
+            .onInterface("org.mpris.MediaPlayer2.Player")
+            .dontExpectReply();
     } catch (...) {}
 }
 
@@ -356,8 +359,29 @@ void MediaService::tickPosition(double dtSec) {
 }
 
 void MediaService::refreshPositionFromBus() {
-    if (players_.empty()) return;
-    readPlayerProperties(static_cast<size_t>(activeIdx_));
+    if (players_.empty() || activeIdx_ < 0 || activeIdx_ >= static_cast<int>(players_.size())) return;
+    auto& entry = players_[static_cast<size_t>(activeIdx_)];
+    if (!entry.proxy) return;
+    std::string busName = entry.state.busName;
+    try {
+        entry.proxy
+            ->getPropertyAsync("Position")
+            .onInterface("org.mpris.MediaPlayer2.Player")
+            .uponReplyInvoke([this, busName](std::optional<sdbus::Error> error, sdbus::Variant value) {
+                if (error) return;
+                if (!value.containsValueOfType<int64_t>()) return;
+                double posSec = std::max(0.0, static_cast<double>(value.get<int64_t>()) / 1e6);
+                for (size_t i = 0; i < players_.size(); ++i) {
+                    if (players_[i].state.busName == busName) {
+                        players_[i].state.positionSec = posSec;
+                        if (static_cast<int>(i) == activeIdx_ && onChanged) {
+                            onChanged();
+                        }
+                        break;
+                    }
+                }
+            });
+    } catch (...) {}
 }
 
 std::string MediaService::fmtTime(double sec) {

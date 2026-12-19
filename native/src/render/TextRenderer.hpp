@@ -4,9 +4,12 @@
 #include "GlRenderer.hpp"
 #include <GLES3/gl3.h>
 #include <cairo/cairo.h>
+#include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace dn {
 
@@ -30,7 +33,46 @@ struct TextTextureEntry {
     GLuint texId = 0;
     int width = 0;
     int height = 0;
-    uint64_t lastUsedFrame = 0;
+    uint64_t lastUsedMs = 0;
+};
+
+struct TextCacheKey {
+    int scale = 1;
+    int pixelSize = 13;
+    int weight = 400;
+    int letterSpacingPx = 0;
+    int maxWidthPx = 0;
+    bool tabularNums = false;
+    std::string family;
+    std::string text;
+
+    bool operator==(const TextCacheKey& o) const {
+        return scale == o.scale &&
+               pixelSize == o.pixelSize &&
+               weight == o.weight &&
+               letterSpacingPx == o.letterSpacingPx &&
+               maxWidthPx == o.maxWidthPx &&
+               tabularNums == o.tabularNums &&
+               family == o.family &&
+               text == o.text;
+    }
+};
+
+struct TextCacheKeyHash {
+    size_t operator()(const TextCacheKey& k) const noexcept {
+        size_t h = std::hash<int>{}(k.scale);
+        auto mix = [&h](size_t v) {
+            h ^= v + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+        };
+        mix(std::hash<int>{}(k.pixelSize));
+        mix(std::hash<int>{}(k.weight));
+        mix(std::hash<int>{}(k.letterSpacingPx));
+        mix(std::hash<int>{}(k.maxWidthPx));
+        mix(std::hash<bool>{}(k.tabularNums));
+        mix(std::hash<std::string>{}(k.family));
+        mix(std::hash<std::string>{}(k.text));
+        return h;
+    }
 };
 
 // PangoCairo-backed GPU text, Material Symbols ligature icon, and custom Cairo canvas renderer.
@@ -73,15 +115,21 @@ public:
 
 private:
     const TextTextureEntry& getOrRender(const std::string& text, const TextStyle& style);
-    void pruneCache();
+    GLuint uploadCairoSurfaceReuse(cairo_surface_t* surf, GLuint existingTex = 0);
+    void refreshFontOptions();
+    void pruneCache(uint64_t nowMs);
 
     cairo_surface_t* measureSurf_ = nullptr;
     cairo_t* measureCr_ = nullptr;
+    cairo_font_options_t* fontOpts_ = nullptr;
     uint64_t frameCounter_ = 0;
+    uint64_t frameMs_ = 0;
+    uint64_t lastPruneMs_ = 0;
     bool pixelSnap_ = true;
     int renderScale_ = 1;
 
-    std::unordered_map<std::string, TextTextureEntry> cache_;
+    std::vector<uint8_t> rgbaScratch_;
+    std::unordered_map<TextCacheKey, TextTextureEntry, TextCacheKeyHash> cache_;
 };
 
 } // namespace dn

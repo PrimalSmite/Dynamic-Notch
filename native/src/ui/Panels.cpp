@@ -85,6 +85,7 @@ void PanelManager::onPanelOpened(const std::string& panelName) {
         launcherQuery_.clear();
         launcherSelected_ = 0;
         launcherScroll_ = 0;
+        launcherScrollPos_.snap(0.0);
         launcherHovered_ = -1;
         launcherFilesOnly_ = false;
         launcherShowHidden_ = false;
@@ -131,6 +132,9 @@ bool PanelManager::wantsTextInput(const std::string& panelName) const {
 }
 
 bool PanelManager::isGeometryAnimating(const std::string& panelName) const {
+    if (panelName == "launcher") {
+        return launcherScrollPos_.isRunning();
+    }
     if (panelName == "notifications") {
         return notifDndScale_.isRunning() || notifClearScale_.isRunning();
     }
@@ -244,6 +248,8 @@ bool PanelManager::update(const std::string& panelName, double dtMs) {
 
     if (panelName == "launcher") {
         anim |= caret_.update(dtMs, true);
+        launcherScrollPos_.setTarget(static_cast<double>(launcherScroll_));
+        anim |= launcherScrollPos_.update(dtMs);
         if (calcCopiedTimerMs_ > 0.0) {
             calcCopiedTimerMs_ -= dtMs;
             if (calcCopiedTimerMs_ <= 0.0) {
@@ -580,17 +586,24 @@ void PanelManager::drawLauncher(GlRenderer& gl, TextRenderer& tr, IconCache& ico
     int visibleRows = std::max(1, static_cast<int>(std::floor((availH + T.pxf(2)) / rowStep)));
     int maxScroll = std::max(0, static_cast<int>(rows.size()) - visibleRows);
     launcherScroll_ = std::clamp(launcherScroll_, 0, maxScroll);
+    launcherScrollPos_.setTarget(static_cast<double>(launcherScroll_));
     if (launcherSelected_ >= static_cast<int>(rows.size())) {
         launcherSelected_ = static_cast<int>(rows.size()) - 1;
     }
 
+    float scrollOffset = static_cast<float>(launcherScrollPos_.value());
+    int firstIdx = std::max(0, static_cast<int>(std::floor(scrollOffset)) - 1);
+    int lastIdx = std::min(static_cast<int>(rows.size()) - 1,
+                           static_cast<int>(std::ceil(scrollOffset)) + visibleRows);
+
+    gl.pushClip(0.0f, curY, w, availH);
+
     int iconPx = T.px(22);
     float actS = T.pxf(24);
-    for (int i = 0; i < visibleRows; ++i) {
-        int idx = launcherScroll_ + i;
-        if (idx >= static_cast<int>(rows.size())) break;
+    for (int idx = firstIdx; idx <= lastIdx; ++idx) {
         const auto& u = rows[static_cast<size_t>(idx)];
-        float ry = curY + i * rowStep;
+        float ry = curY + (static_cast<float>(idx) - scrollOffset) * rowStep;
+        if (ry + rowH < curY || ry > curY + availH) continue;
         float rcy = ry + rowH * 0.5f;
         bool sel = (idx == launcherSelected_);
         bool hov = (idx == launcherHovered_);
@@ -774,6 +787,8 @@ void PanelManager::drawLauncher(GlRenderer& gl, TextRenderer& tr, IconCache& ico
 
         launcherRowHits_.push_back(std::move(hit));
     }
+
+    gl.popClip();
 
     drawBottomHintAndOverlay();
 }

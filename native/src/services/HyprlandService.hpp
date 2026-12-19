@@ -57,7 +57,7 @@ public:
 private:
     bool connectEventSocket();
     void handleEventReadable(short revents);
-    void processEventLine(const std::string& line);
+    void processEventLine(const std::string& line, bool& needStateRefresh);
     std::string sendRequest(const std::string& req) const;
     void refreshAll();
     void refreshMonitorsAndWorkspaces();

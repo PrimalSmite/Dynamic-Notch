@@ -1,4 +1,5 @@
 #include "IconCache.hpp"
+#include "../core/EventLoop.hpp"
 
 #include <algorithm>
 #include <cairo/cairo.h>
@@ -63,12 +64,16 @@ void IconCache::clear() {
 
 void IconCache::init() {
     buildSearchRoots();
+    frameMs_ = EventLoop::monotonicMs();
+    lastPruneMs_ = frameMs_;
 }
 
 void IconCache::beginFrame() {
     frameCounter_++;
-    if (texCache_.size() > 384 && (frameCounter_ % 60) == 0) {
-        pruneCache();
+    frameMs_ = EventLoop::monotonicMs();
+    if (texCache_.size() > 512 && frameMs_ >= lastPruneMs_ + 5000ULL) {
+        lastPruneMs_ = frameMs_;
+        pruneCache(frameMs_);
     }
 }
 
@@ -217,15 +222,16 @@ std::string IconCache::resolveIconPath(const std::string& iconNameOrPath, int /*
 GLuint IconCache::getTexture(const std::string& iconNameOrPath, int targetPx) {
     if (iconNameOrPath.empty() || targetPx <= 0) return 0;
 
+    uint64_t nowMs = frameMs_ ? frameMs_ : EventLoop::monotonicMs();
     std::string cacheKey = iconNameOrPath + "#" + std::to_string(targetPx);
     auto it = texCache_.find(cacheKey);
     if (it != texCache_.end()) {
-        it->second.lastUsedFrame = frameCounter_;
+        it->second.lastUsedMs = nowMs;
         return it->second.failed ? 0 : it->second.texId;
     }
 
     CachedImage entry;
-    entry.lastUsedFrame = frameCounter_;
+    entry.lastUsedMs = nowMs;
 
     std::string path = resolveIconPath(iconNameOrPath, targetPx);
     if (path.empty()) {
@@ -394,9 +400,10 @@ GLuint IconCache::loadRasterToTexture(const std::string& path, int targetPx, int
 
 GLuint IconCache::getOrUploadRgba(const std::string& cacheKey, int width, int height, const uint8_t* rgbaPixels) {
     if (cacheKey.empty() || width <= 0 || height <= 0 || !rgbaPixels) return 0;
+    uint64_t nowMs = frameMs_ ? frameMs_ : EventLoop::monotonicMs();
     auto it = texCache_.find(cacheKey);
     if (it != texCache_.end()) {
-        it->second.lastUsedFrame = frameCounter_;
+        it->second.lastUsedMs = nowMs;
         return it->second.texId;
     }
 
@@ -429,7 +436,7 @@ GLuint IconCache::getOrUploadRgba(const std::string& cacheKey, int width, int he
     img.texId = tex;
     img.width = width;
     img.height = height;
-    img.lastUsedFrame = frameCounter_;
+    img.lastUsedMs = nowMs;
     texCache_[cacheKey] = img;
     return tex;
 }
@@ -443,12 +450,14 @@ Color IconCache::getAccentColor(const std::string& iconNameOrPath) {
     // Trigger raster load once to populate accentCache_
     getTexture(iconNameOrPath, 36);
     it = accentCache_.find(resolved);
-    return (it != accentCache_.end()) ? it->second : Theme::text;
+    if (it != accentCache_.end()) return it->second;
+    accentCache_[resolved] = Theme::text;
+    return Theme::text;
 }
 
-void IconCache::pruneCache() {
+void IconCache::pruneCache(uint64_t nowMs) {
     for (auto it = texCache_.begin(); it != texCache_.end();) {
-        if (frameCounter_ > it->second.lastUsedFrame + 600) {
+        if (nowMs > it->second.lastUsedMs + 120000ULL) {
             if (it->second.texId) {
                 glDeleteTextures(1, &it->second.texId);
             }

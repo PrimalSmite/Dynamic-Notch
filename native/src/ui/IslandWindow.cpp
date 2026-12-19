@@ -107,12 +107,17 @@ std::string IslandWindow::mode() const {
     return "compact";
 }
 
-bool IslandWindow::isNotchHidden() const {
+bool IslandWindow::isGameOrManualHidden() const {
     if (manualHidden_) return true;
     const auto& T = Theme::instance();
     if (!T.hideInGames) return false;
-    if (mode() != "compact") return false;
     return ServiceHub::instance().hyprland.isGameActiveOnMonitor(monitorName_);
+}
+
+bool IslandWindow::isNotchHidden() const {
+    if (manualHidden_) return true;
+    if (mode() != "compact") return false;
+    return isGameOrManualHidden();
 }
 
 void IslandWindow::triggerImpulse(float dx, float stretchW, float stretchH) {
@@ -382,9 +387,8 @@ void IslandWindow::computeLayoutTargets(TextRenderer& tr) {
         wthDashW_ = 0.0f;
     }
 
-    bool showNotifBadge = (hub.notifs.unread() > 0 || hub.notifs.dnd());
-    notifCompactW_ = 0.0f; // badge is dashboard-only
-    notifDashW_ = showNotifBadge ? T.pxf(26) : 0.0f;
+    notifCompactW_ = 0.0f;
+    notifDashW_ = 0.0f;
 
     TextStyle kbSt{T.fontFamily, T.px(11), FontWeight::DemiBold};
     int kw = 0, kh = 0;
@@ -628,6 +632,7 @@ bool IslandWindow::update(TextRenderer& tr, double dtMs) {
         }
     }
 
+    targetBw_ = static_cast<float>(targetBw);
     bw_.setTarget(targetBw + stretchW);
     bh_.setTarget(targetBh + stretchH);
     rad_.setTarget(targetRad);
@@ -1014,7 +1019,7 @@ void IslandWindow::renderHomeView(GlRenderer& gl, TextRenderer& tr, IconCache& i
     float gap = T.pxf(10);
 
     bool showWth = hub.weather.ready() && (T.compactWidget == "weather");
-    bool showNotif = (hub.notifs.unread() > 0 || hub.notifs.dnd());
+    bool showNotif = false;
     bool hasMedia = hub.media.hasPlayer() && !hub.media.trackTitle().empty();
 
     float cA = compactAlpha_.valuef();
@@ -1134,34 +1139,31 @@ void IslandWindow::renderHomeView(GlRenderer& gl, TextRenderer& tr, IconCache& i
             gl.pushTransform(medPillHit_.x, medPillHit_.y, sc, sc, medW * 0.5f, mh * 0.5f, dA);
             Color bg = Color::lerp(Color::rgba(1, 1, 1, 0.06f), Theme::cardHover, hA);
             gl.drawRoundedRect(0, 0, medW, mh, T.pxf(10), bg, 1.0f, Color::rgba(1, 1, 1, 0.07f));
+            gl.pushClip(0, 0, medW, mh, T.pxf(10));
             float artS = evenCeil(T.pxf(18));
             float artX = T.pxf(6);
-            if (medW > artX + artS + T.pxf(4)) {
-                GLuint artTex = icons.getTexture(hub.media.artUrl(), T.px(36));
-                if (artTex != 0) {
-                    gl.drawTexture(artTex, artX, (mh - artS) * 0.5f, artS, artS, Color(1, 1, 1, 1), T.pxf(4));
-                } else {
-                    tr.drawIcon(gl, hub.media.playing() ? "graphic_eq" : "music_note",
-                                artX + artS * 0.5f, mh * 0.5f, T.px(14), Theme::text2);
-                }
+            GLuint artTex = icons.getTexture(hub.media.artUrl(), T.px(36));
+            if (artTex != 0) {
+                gl.drawTexture(artTex, artX, (mh - artS) * 0.5f, artS, artS, Color(1, 1, 1, 1), T.pxf(4));
+            } else {
+                tr.drawIcon(gl, hub.media.playing() ? "graphic_eq" : "music_note",
+                            artX + artS * 0.5f, mh * 0.5f, T.px(14), Theme::text2);
             }
-            if (medW > T.pxf(66)) {
-                TextStyle mSt{T.fontFamily, T.px(12), FontWeight::Medium, false, 0,
-                              static_cast<int>(medW - T.pxf(64))};
-                tr.drawTextVCentered(gl, hub.media.trackTitle(), artX + artS + T.pxf(7), mh * 0.5f,
-                                     mSt, Theme::text);
-                float wx = medW - T.pxf(22);
-                bool playing = hub.media.playing();
-                for (int b = 0; b < 4; ++b) {
-                    float lvl = playing ? (hub.spectrum.available()
-                                               ? hub.spectrum.level(b)
-                                               : (0.5f + 0.5f * std::sin(static_cast<float>(dashWavePhaseMs_ / 340.0) + b * 1.1f)))
-                                        : 0.0f;
-                    float bh2 = T.pxf(2.5f) + T.pxf(7.5f) * lvl;
-                    gl.drawRoundedRect(wx + b * T.pxf(3.5f), mh * 0.5f - bh2 * 0.5f,
-                                       T.pxf(2), bh2, T.pxf(1), playing ? cachedTrackAccent_ : Theme::text2);
-                }
+            TextStyle mSt{T.fontFamily, T.px(12), FontWeight::Medium, false, 0, T.px(120)};
+            tr.drawTextVCentered(gl, hub.media.trackTitle(), artX + artS + T.pxf(7), mh * 0.5f,
+                                 mSt, Theme::text);
+            float wx = medPillW_ - T.pxf(22);
+            bool playing = hub.media.playing();
+            for (int b = 0; b < 4; ++b) {
+                float lvl = playing ? (hub.spectrum.available()
+                                           ? hub.spectrum.level(b)
+                                           : (0.5f + 0.5f * std::sin(static_cast<float>(dashWavePhaseMs_ / 340.0) + b * 1.1f)))
+                                    : 0.0f;
+                float bh2 = T.pxf(2.5f) + T.pxf(7.5f) * lvl;
+                gl.drawRoundedRect(wx + b * T.pxf(3.5f), mh * 0.5f - bh2 * 0.5f,
+                                   T.pxf(2), bh2, T.pxf(1), playing ? cachedTrackAccent_ : Theme::text2);
             }
+            gl.popClip();
             gl.popTransform();
         } else {
             medPillHit_ = Rect{};

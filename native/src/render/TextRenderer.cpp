@@ -1,8 +1,8 @@
 #include "TextRenderer.hpp"
+#include "../core/EventLoop.hpp"
 #include <pango/pangocairo.h>
 #include <algorithm>
 #include <cmath>
-#include <sstream>
 #include <vector>
 
 namespace dn {
@@ -15,18 +15,21 @@ static cairo_hint_style_t resolveHintStyle() {
     return CAIRO_HINT_STYLE_SLIGHT;
 }
 
-static void applyFontOptions(cairo_t* cr) {
-    if (!cr) return;
-    cairo_font_options_t* fopts = cairo_font_options_create();
-    cairo_font_options_set_antialias(fopts, CAIRO_ANTIALIAS_GRAY);
-    cairo_font_options_set_hint_style(fopts, resolveHintStyle());
-    cairo_font_options_set_hint_metrics(fopts, CAIRO_HINT_METRICS_ON);
-    cairo_set_font_options(cr, fopts);
-    cairo_font_options_destroy(fopts);
+void TextRenderer::refreshFontOptions() {
+    if (!fontOpts_) {
+        fontOpts_ = cairo_font_options_create();
+    }
+    cairo_font_options_set_antialias(fontOpts_, CAIRO_ANTIALIAS_GRAY);
+    cairo_font_options_set_hint_style(fontOpts_, resolveHintStyle());
+    cairo_font_options_set_hint_metrics(fontOpts_, CAIRO_HINT_METRICS_ON);
+    if (measureCr_) {
+        cairo_set_font_options(measureCr_, fontOpts_);
+    }
 }
 
 TextRenderer::~TextRenderer() {
     clearCache();
+    if (fontOpts_) cairo_font_options_destroy(fontOpts_);
     if (measureCr_) cairo_destroy(measureCr_);
     if (measureSurf_) cairo_surface_destroy(measureSurf_);
 }
@@ -38,26 +41,30 @@ void TextRenderer::clearCache() {
         }
     }
     cache_.clear();
-    applyFontOptions(measureCr_);
+    refreshFontOptions();
 }
 
 bool TextRenderer::init() {
     measureSurf_ = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 8, 8);
     measureCr_ = cairo_create(measureSurf_);
-    applyFontOptions(measureCr_);
+    refreshFontOptions();
+    frameMs_ = EventLoop::monotonicMs();
+    lastPruneMs_ = frameMs_;
     return true;
 }
 
 void TextRenderer::beginFrame() {
     frameCounter_++;
-    if (frameCounter_ % 300 == 0 && cache_.size() > 512) {
-        pruneCache();
+    frameMs_ = EventLoop::monotonicMs();
+    if (cache_.size() > 1024 && frameMs_ >= lastPruneMs_ + 5000ULL) {
+        lastPruneMs_ = frameMs_;
+        pruneCache(frameMs_);
     }
 }
 
-void TextRenderer::pruneCache() {
+void TextRenderer::pruneCache(uint64_t nowMs) {
     for (auto it = cache_.begin(); it != cache_.end();) {
-        if (frameCounter_ - it->second.lastUsedFrame > 600) {
+        if (nowMs > it->second.lastUsedMs + 120000ULL) {
             if (it->second.texId) glDeleteTextures(1, &it->second.texId);
             it = cache_.erase(it);
         } else {
@@ -105,17 +112,9 @@ void configurePangoLayout(PangoLayout* layout, const std::string& text, const Te
     pango_layout_set_text(layout, text.c_str(), static_cast<int>(text.size()));
 }
 
-std::string makeKey(const std::string& text, const TextStyle& s, int scale) {
-    std::ostringstream oss;
-    oss << scale << '|' << s.family << '|' << s.pixelSize << '|' << static_cast<int>(s.weight)
-        << '|' << (s.tabularNums ? '1' : '0') << '|' << s.letterSpacingPx
-        << '|' << s.maxWidthPx << '|' << text;
-    return oss.str();
-}
-
 } // namespace
 
-GLuint TextRenderer::uploadCairoSurface(cairo_surface_t* surf, GLuint existingTex) {
+static GLuint uploadCairoSurfaceWithBuffer(cairo_surface_t* surf, GLuint existingTex, std::vector<uint8_t>& rgba) {
     cairo_surface_flush(surf);
     int w = cairo_image_surface_get_width(surf);
     int h = cairo_image_surface_get_height(surf);
@@ -123,7 +122,7 @@ GLuint TextRenderer::uploadCairoSurface(cairo_surface_t* surf, GLuint existingTe
     const unsigned char* data = cairo_image_surface_get_data(surf);
 
     // Convert Cairo native endian ARGB32 (B, G, R, A on little-endian x86_64) to RGBA8
-    std::vector<uint8_t> rgba(static_cast<size_t>(w) * static_cast<size_t>(h) * 4);
+    rgba.resize(static_cast<size_t>(w) * static_cast<size_t>(h) * 4);
     for (int y = 0; y < h; ++y) {
         const uint32_t* srcRow = reinterpret_cast<const uint32_t*>(data + y * stride);
         uint8_t* dstRow = rgba.data() + static_cast<size_t>(y) * static_cast<size_t>(w) * 4;
@@ -152,19 +151,38 @@ GLuint TextRenderer::uploadCairoSurface(cairo_surface_t* surf, GLuint existingTe
     return tex;
 }
 
+GLuint TextRenderer::uploadCairoSurface(cairo_surface_t* surf, GLuint existingTex) {
+    std::vector<uint8_t> rgba;
+    return uploadCairoSurfaceWithBuffer(surf, existingTex, rgba);
+}
+
+GLuint TextRenderer::uploadCairoSurfaceReuse(cairo_surface_t* surf, GLuint existingTex) {
+    return uploadCairoSurfaceWithBuffer(surf, existingTex, rgbaScratch_);
+}
+
 const TextTextureEntry& TextRenderer::getOrRender(const std::string& text, const TextStyle& style) {
     int baseSc = std::max(1, renderScale_);
     int ss = (baseSc == 1) ? std::clamp(Theme::instance().textSupersample, 1, 2) : 1;
     int sc = baseSc * ss;
-    std::string key = makeKey(text, style, sc);
+    TextCacheKey key{
+        sc,
+        style.pixelSize,
+        static_cast<int>(style.weight),
+        style.letterSpacingPx,
+        style.maxWidthPx,
+        style.tabularNums,
+        style.family,
+        text
+    };
+    uint64_t nowMs = frameMs_ ? frameMs_ : EventLoop::monotonicMs();
     auto it = cache_.find(key);
     if (it != cache_.end()) {
-        it->second.lastUsedFrame = frameCounter_;
+        it->second.lastUsedMs = nowMs;
         return it->second;
     }
 
     TextTextureEntry entry;
-    entry.lastUsedFrame = frameCounter_;
+    entry.lastUsedMs = nowMs;
 
     if (text.empty()) {
         auto [ins, _] = cache_.emplace(std::move(key), entry);
@@ -203,11 +221,8 @@ const TextTextureEntry& TextRenderer::getOrRender(const std::string& text, const
     cairo_surface_t* surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
     cairo_t* cr = cairo_create(surf);
 
-    cairo_font_options_t* fopts = cairo_font_options_create();
-    cairo_font_options_set_antialias(fopts, CAIRO_ANTIALIAS_GRAY);
-    cairo_font_options_set_hint_style(fopts, resolveHintStyle());
-    cairo_font_options_set_hint_metrics(fopts, CAIRO_HINT_METRICS_ON);
-    cairo_set_font_options(cr, fopts);
+    if (!fontOpts_) refreshFontOptions();
+    cairo_set_font_options(cr, fontOpts_);
 
     cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
     cairo_paint(cr);
@@ -215,8 +230,7 @@ const TextTextureEntry& TextRenderer::getOrRender(const std::string& text, const
     cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 1.0);
 
     PangoLayout* layout = pango_cairo_create_layout(cr);
-    pango_cairo_context_set_font_options(pango_layout_get_context(layout), fopts);
-    cairo_font_options_destroy(fopts);
+    pango_cairo_context_set_font_options(pango_layout_get_context(layout), fontOpts_);
     configurePangoLayout(layout, text, scaledStyle);
 
     if (style.family == Theme::instance().iconFamily) {
@@ -231,7 +245,7 @@ const TextTextureEntry& TextRenderer::getOrRender(const std::string& text, const
     g_object_unref(layout);
     cairo_destroy(cr);
 
-    entry.texId = uploadCairoSurface(surf);
+    entry.texId = uploadCairoSurfaceReuse(surf);
     entry.width = logicalW;
     entry.height = logicalH;
     cairo_surface_destroy(surf);

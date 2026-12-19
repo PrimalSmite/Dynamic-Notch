@@ -91,6 +91,24 @@ public:
 
 private:
     void ensureFboSize(int w, int h);
+    void useProgram(GLuint prog);
+    void bindQuadVao();
+
+    struct NotchLocs {
+        GLint uRect = -1, uViewport = -1, uRadii = -1, uColor = -1, uGlowColor = -1, uGlowWidth = -1, uGlowFull = -1;
+    } notchLocs_;
+    struct RectLocs {
+        GLint uRect = -1, uBox = -1, uViewport = -1, uRadius = -1, uBorderW = -1, uFillColor = -1, uBorderColor = -1, uClipRect = -1, uClipBotRad = -1;
+    } rectLocs_;
+    struct RingLocs {
+        GLint uRect = -1, uViewport = -1, uMode = -1, uGeom = -1, uArc = -1, uFillColor = -1, uTrackColor = -1, uClipRect = -1, uClipBotRad = -1;
+    } ringLocs_;
+    struct TexLocs {
+        GLint uTex = -1, uRect = -1, uViewport = -1, uCornerRadius = -1, uTint = -1, uFlipY = -1, uGlyphGamma = -1, uClipRect = -1, uClipBotRad = -1;
+    } texLocs_;
+    struct BlurLocs {
+        GLint uTex = -1, uRect = -1, uViewport = -1, uDirection = -1, uAlpha = -1, uClipRect = -1, uClipBotRad = -1;
+    } blurLocs_;
 
     int vpW_ = 1920;
     int vpH_ = 1080;
@@ -103,6 +121,8 @@ private:
     GLuint vbo_ = 0;
     GLuint nearestSampler_ = 0;
     GLuint linearSampler_ = 0;
+    GLuint boundProg_ = 0;
+    bool vaoBound_ = false;
 
     GLuint notchProg_ = 0;
     GLuint rectProg_ = 0;

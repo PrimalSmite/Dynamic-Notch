@@ -346,11 +346,12 @@ void IslandWindow::renderOsdView(GlRenderer& gl, TextRenderer& tr, IconCache& ic
     } else if (lastOsd_ == "submap") {
         std::string sub = hub.hyprland.submap();
         std::string label = "Submap: " + toUpperAscii(sub);
-        TextStyle st{T.fontFamily, T.px(13), FontWeight::DemiBold, false, 0, static_cast<int>(bw - T.pxf(52))};
+        int maxTW = std::max(T.px(40), static_cast<int>(targetBw_ - T.pxf(52)));
+        TextStyle st{T.fontFamily, T.px(13), FontWeight::DemiBold, false, 0, maxTW};
         int tw = 0, th = 0;
         tr.measureText(label, st, tw, th);
         float iconW = T.pxf(15), sp = T.pxf(8);
-        float rx = (bw - evenCeil(iconW + sp + std::min(static_cast<float>(tw), bw - T.pxf(52)))) * 0.5f;
+        float rx = (bw - evenCeil(iconW + sp + std::min(static_cast<float>(tw), static_cast<float>(maxTW)))) * 0.5f;
         tr.drawIcon(gl, submapIconName(sub), rx + iconW * 0.5f, cy, T.px(15), Theme::orange);
         tr.drawTextVCentered(gl, label, rx + iconW + sp, cy, st, Theme::text);
     } else if (lastOsd_ == "mode") {
@@ -559,7 +560,9 @@ void IslandWindow::renderOsdView(GlRenderer& gl, TextRenderer& tr, IconCache& ic
                            dotS, dotS, dotS * 0.5f, coral);
         TextStyle dSt{T.fontFamily, T.px(13), FontWeight::Bold, true};
         tr.drawTextVCentered(gl, hub.lastSavedRecDur, lx + T.pxf(16), cy - T.pxf(10), dSt, coral);
-        TextStyle tSt{T.fontFamily, T.px(14), FontWeight::DemiBold, false, 0, static_cast<int>(playX - lx - T.pxf(10))};
+        float stablePlayX = targetBw_ - T.pxf(16) - btnS - T.pxf(8) - btnS;
+        int titleMaxW = std::max(T.px(40), static_cast<int>(stablePlayX - lx - T.pxf(10)));
+        TextStyle tSt{T.fontFamily, T.px(14), FontWeight::DemiBold, false, 0, titleMaxW};
         tr.drawTextVCentered(gl, "Recording Saved", lx, cy + T.pxf(11), tSt, Theme::text);
 
         osdBtn1Hit_ = Rect{playX, cy - btnS * 0.5f, btnS, btnS};
@@ -573,11 +576,12 @@ void IslandWindow::renderOsdView(GlRenderer& gl, TextRenderer& tr, IconCache& ic
         tr.drawIcon(gl, "folder_open", dirX + btnS * 0.5f, cy, T.px(16), Theme::text);
     } else if (lastOsd_ == "sink") {
         std::string label = hub.lastSinkName.empty() ? "Audio Output" : hub.lastSinkName;
-        TextStyle st{T.fontFamily, T.px(13), FontWeight::DemiBold, false, 0, static_cast<int>(bw - T.pxf(46))};
+        int maxTW = std::max(T.px(40), static_cast<int>(targetBw_ - T.pxf(46)));
+        TextStyle st{T.fontFamily, T.px(13), FontWeight::DemiBold, false, 0, maxTW};
         int tw = 0, th = 0;
         tr.measureText(label, st, tw, th);
         float iconW = T.pxf(15), sp = T.pxf(8);
-        float rx = (bw - evenCeil(iconW + sp + std::min(static_cast<float>(tw), bw - T.pxf(46)))) * 0.5f;
+        float rx = (bw - evenCeil(iconW + sp + std::min(static_cast<float>(tw), static_cast<float>(maxTW)))) * 0.5f;
         float isc = osdIconPop_.valuef();
         gl.pushTransform(rx + iconW * 0.5f, cy, isc, isc, 0.0f, 0.0f);
         tr.drawIcon(gl, hub.lastSinkIcon, 0.0f, 0.0f, T.px(15), Theme::blue);
@@ -591,6 +595,8 @@ void IslandWindow::renderOsdView(GlRenderer& gl, TextRenderer& tr, IconCache& ic
         float cardL = T.pxf(14);
         float cardR = bw - T.pxf(16) - rightW - T.pxf(10);
         float cardW = std::max(T.pxf(80), cardR - cardL);
+        float stableRightW = (trackHoverAlpha_.target() > 0.5) ? ctrlW : waveW;
+        float stableCardW = std::max(T.pxf(80), targetBw_ - T.pxf(16) - stableRightW - T.pxf(10) - cardL);
 
         auto drawTrackCard = [&](const std::string& title, const std::string& artist,
                                  const std::string& artUrl, bool skeleton, float ox, float cardOp, float artSc) {
@@ -610,11 +616,12 @@ void IslandWindow::renderOsdView(GlRenderer& gl, TextRenderer& tr, IconCache& ic
             gl.popTransform();
 
             float tx = artS + T.pxf(11);
-            int maxW = std::max(20, static_cast<int>(cardW - tx));
+            int maxW = std::max(20, static_cast<int>(stableCardW - tx));
             if (skeleton) {
-                gl.drawRoundedRect(tx, cy - T.pxf(11), std::min(static_cast<float>(maxW), T.pxf(140)),
+                int skelMaxW = std::max(20, static_cast<int>(cardW - tx));
+                gl.drawRoundedRect(tx, cy - T.pxf(11), std::min(static_cast<float>(skelMaxW), T.pxf(140)),
                                    T.pxf(11), T.pxf(5), Color::rgba(1, 1, 1, 0.16f));
-                gl.drawRoundedRect(tx, cy + T.pxf(6), std::min(static_cast<float>(maxW), T.pxf(88)),
+                gl.drawRoundedRect(tx, cy + T.pxf(6), std::min(static_cast<float>(skelMaxW), T.pxf(88)),
                                    T.pxf(9), T.pxf(4.5f), Color::rgba(1, 1, 1, 0.10f));
             } else {
                 TextStyle tSt{T.fontFamily, T.fpx(13.5), FontWeight::DemiBold, false, 0, maxW};
@@ -749,7 +756,8 @@ void IslandWindow::renderOsdView(GlRenderer& gl, TextRenderer& tr, IconCache& ic
 
         // Center text column
         float tx = avatarX + avatarS + T.pxf(12);
-        int maxW = std::max(20, static_cast<int>(btn1X - T.pxf(10) - tx));
+        float stableBtn1X = targetBw_ - T.pxf(14) - btnS - btnGap - btnS;
+        int maxW = std::max(20, static_cast<int>(stableBtn1X - T.pxf(10) - tx));
         std::string topText;
         Color topCol;
         if (ringing) {
@@ -761,12 +769,14 @@ void IslandWindow::renderOsdView(GlRenderer& gl, TextRenderer& tr, IconCache& ic
             topText = hub.calls.app() + " · " + hub.calls.elapsedText() + (muted ? " · Muted" : "");
             topCol = muted ? Theme::red : Theme::green;
         }
+        gl.pushClip(tx, 0.0f, std::max(0.0f, btn1X - T.pxf(8) - tx), bh);
         TextStyle topSt{T.fontFamily, T.px(11), FontWeight::Medium, true, 0, maxW};
         tr.drawTextVCentered(gl, topText, tx, cy - T.pxf(9), topSt, topCol);
 
         std::string callerText = hub.calls.caller().empty() ? "Unknown" : hub.calls.caller();
         TextStyle botSt{T.fontFamily, T.px(14), FontWeight::Bold, false, 0, maxW};
         tr.drawTextVCentered(gl, callerText, tx, cy + T.pxf(9), botSt, Theme::text);
+        gl.popClip();
     } else if (lastOsd_ == "notif") {
         const auto& n = hub.notifs.activePopup();
         gl.drawRoundedRect(T.pxf(12), cy - T.pxf(16), T.pxf(32), T.pxf(32), T.pxf(9), Color::rgba(1, 1, 1, 0.08f));
@@ -781,7 +791,7 @@ void IslandWindow::renderOsdView(GlRenderer& gl, TextRenderer& tr, IconCache& ic
             tr.drawIcon(gl, "notifications", T.pxf(28), cy, T.px(17), Theme::blue);
         }
         float tx = T.pxf(54);
-        int maxW = static_cast<int>(bw - tx - T.pxf(14));
+        int maxW = std::max(T.px(40), static_cast<int>(targetBw_ - tx - T.pxf(14)));
         TextStyle sSt{T.fontFamily, T.px(12), FontWeight::Bold, false, 0, maxW};
         tr.drawTextVCentered(gl, n.summary.empty() ? n.appName : n.summary, tx, cy - T.pxf(9), sSt, Theme::text);
         TextStyle bSt{T.fontFamily, T.px(11), FontWeight::Regular, false, 0, maxW};

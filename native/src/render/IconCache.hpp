@@ -13,7 +13,7 @@ struct CachedImage {
     GLuint texId = 0;
     int width = 0;
     int height = 0;
-    uint64_t lastUsedFrame = 0;
+    uint64_t lastUsedMs = 0;
     bool failed = false;
 };
 
@@ -47,9 +47,11 @@ private:
     GLuint loadFileToTexture(const std::string& path, int targetPx, int& outW, int& outH);
     GLuint loadSvgToTexture(const std::string& path, int targetPx, int& outW, int& outH);
     GLuint loadRasterToTexture(const std::string& path, int targetPx, int& outW, int& outH);
-    void pruneCache();
+    void pruneCache(uint64_t nowMs);
 
     uint64_t frameCounter_ = 0;
+    uint64_t frameMs_ = 0;
+    uint64_t lastPruneMs_ = 0;
     std::vector<std::string> iconSearchDirs_;
     std::unordered_map<std::string, std::string> pathCache_;
     std::unordered_map<std::string, CachedImage> texCache_;

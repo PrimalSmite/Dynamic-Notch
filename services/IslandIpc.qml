@@ -93,7 +93,9 @@ Singleton {
         }
         function cycleCpuProfile() { CpuProfile.cycleProfile(1); }
         function setCpuProfile(profile: string) { CpuProfile.setProfile(profile); }
-        function lock() { Lock.lock(); }
+        function lock() {
+            Quickshell.execDetached(["sh", "-c", "pgrep -x hyprlock >/dev/null 2>&1 || hyprlock >/dev/null 2>&1 || loginctl lock-session >/dev/null 2>&1"]);
+        }
         function isLocked(): bool { return Lock.locked; }
         function callIncoming(id: string, caller: string, app: string, avatar: string, subtitle: string) {
             Calls.incoming(id, caller, app, avatar, subtitle);

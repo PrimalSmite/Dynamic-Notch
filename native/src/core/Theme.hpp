@@ -78,7 +78,7 @@ struct Theme {
     bool showLayoutOsd = true;
     bool autoCollapse = true;
     bool hideInGames = true;
-    bool showOsdInGames = false;
+    bool showOsdInGames = true;
 
     // Live Activity Wings & ILA Preferences
     bool liveWingsEnabled = true;

@@ -56,6 +56,7 @@ bool HyprlandService::init(EventLoop& loop) {
     eventSocketPath_ = base + "/.socket2.sock";
 
     refreshAll();
+    dispatchKeyword("misc:disable_splash_rendering", "true");
     connectEventSocket();
     scanCapsLeds();
     syncCapsTimer();
@@ -131,16 +132,22 @@ void HyprlandService::handleEventReadable(short revents) {
         }
     }
 
+    bool needStateRefresh = false;
     size_t pos = 0;
     while ((pos = eventBuf_.find('\n')) != std::string::npos) {
         std::string line = eventBuf_.substr(0, pos);
         eventBuf_.erase(0, pos + 1);
         if (!line.empty() && line.back() == '\r') line.pop_back();
-        if (!line.empty()) processEventLine(line);
+        if (!line.empty()) processEventLine(line, needStateRefresh);
+    }
+    if (needStateRefresh) {
+        refreshMonitorsAndWorkspaces();
+        refreshActiveWindow();
+        if (onChanged) onChanged();
     }
 }
 
-void HyprlandService::processEventLine(const std::string& line) {
+void HyprlandService::processEventLine(const std::string& line, bool& needStateRefresh) {
     auto sep = line.find(">>");
     if (sep == std::string::npos) return;
     std::string ev = line.substr(0, sep);
@@ -151,9 +158,7 @@ void HyprlandService::processEventLine(const std::string& line) {
         ev == "openwindow" || ev == "closewindow" || ev == "movewindow" ||
         ev == "fullscreen" || ev == "activewindow" || ev == "activewindowv2" ||
         ev == "monitoradded" || ev == "monitorremoved") {
-        refreshMonitorsAndWorkspaces();
-        refreshActiveWindow();
-        if (onChanged) onChanged();
+        needStateRefresh = true;
     } else if (ev == "activelayout") {
         // Format: KEYBOARD_NAME,LAYOUT_NAME
         auto comma = data.find(',');

@@ -97,6 +97,9 @@ void WallpapersService::init(EventLoop& loop) {
     }
 
     loadSavedState();
+    if (!currentWall_.empty()) {
+        apply(currentWall_);
+    }
 
     // Start sleeping thumbnail worker thread (0% CPU until thumbnails are requested)
     thumbStop_ = false;
@@ -309,9 +312,22 @@ void WallpapersService::apply(const std::string& path) {
         "  pgrep -x swww-daemon >/dev/null 2>&1 || (swww-daemon >/dev/null 2>&1 & sleep 0.25); "
         "  swww img \"$W\" --transition-type grow --transition-fps 60 --transition-duration 1.0 >/dev/null 2>&1 & "
         "elif command -v hyprpaper >/dev/null 2>&1 && command -v hyprctl >/dev/null 2>&1; then "
+        "  HP_CONF=\"$CACHE/hyprpaper.conf\"; "
+        "  printf 'splash = false\\nipc = true\\n' > \"$HP_CONF\"; "
+        "  if pgrep -x hyprpaper >/dev/null 2>&1; then "
+        "    if [ ! -f \"${XDG_CONFIG_HOME:-$HOME/.config}/hypr/hyprpaper.conf\" ] && ! ps -C hyprpaper -o args= 2>/dev/null | grep -Fq -- \"$HP_CONF\"; then "
+        "      pkill -x hyprpaper >/dev/null 2>&1 || true; "
+        "      sleep 0.15; "
+        "    fi; "
+        "  fi; "
         "  if ! pgrep -x hyprpaper >/dev/null 2>&1; then "
-        "    hyprpaper >/dev/null 2>&1 & "
-        "    sleep 0.35; "
+        "    hyprpaper -c \"$HP_CONF\" >/dev/null 2>&1 & "
+        "    i=0; "
+        "    while [ \"$i\" -lt 30 ]; do "
+        "      hyprctl hyprpaper listactive >/dev/null 2>&1 && break; "
+        "      sleep 0.1; "
+        "      i=$((i + 1)); "
+        "    done; "
         "  fi; "
         "  hyprctl hyprpaper preload \"$W\" >/dev/null 2>&1 || true; "
         "  hyprctl hyprpaper wallpaper \",$W,cover\" >/dev/null 2>&1 || hyprctl hyprpaper wallpaper \",$W\" >/dev/null 2>&1; "
