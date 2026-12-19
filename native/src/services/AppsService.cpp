@@ -433,7 +433,21 @@ void AppsService::rebuildVisibleList() {
         }
     }
 
-    std::sort(visibleApps_.begin(), visibleApps_.end(), [this](const DesktopApp& a, const DesktopApp& b) {
+    auto pinRank = [this](const std::string& id) -> size_t {
+        std::string norm = normId(id);
+        for (size_t i = 0; i < pinOrder_.size(); ++i) {
+            if (normId(pinOrder_[i]) == norm) return i;
+        }
+        return pinOrder_.size();
+    };
+
+    std::sort(visibleApps_.begin(), visibleApps_.end(), [this, &pinRank](const DesktopApp& a, const DesktopApp& b) {
+        if (a.pinned != b.pinned) return a.pinned;
+        if (a.pinned) {
+            size_t ra = pinRank(a.id);
+            size_t rb = pinRank(b.id);
+            if (ra != rb) return ra < rb;
+        }
         int sa = score(a.id);
         int sb = score(b.id);
         if (sb != sa) return sb < sa; // higher score first
@@ -505,6 +519,7 @@ std::vector<const DesktopApp*> AppsService::search(const std::string& query, siz
 
     std::sort(matches.begin(), matches.end(), [](const Match& a, const Match& b) {
         if (a.tier != b.tier) return a.tier > b.tier;
+        if (a.app->pinned != b.app->pinned) return a.app->pinned;
         if (a.score != b.score) return a.score > b.score;
         return toLower(a.app->name) < toLower(b.app->name);
     });
@@ -611,7 +626,9 @@ void AppsService::togglePin(const std::string& id) {
     std::string norm = normId(id);
     if (pinSet_.count(norm)) {
         pinSet_.erase(norm);
-        pinOrder_.erase(std::remove(pinOrder_.begin(), pinOrder_.end(), norm), pinOrder_.end());
+        pinOrder_.erase(std::remove_if(pinOrder_.begin(), pinOrder_.end(),
+                                       [&norm](const std::string& p) { return normId(p) == norm; }),
+                        pinOrder_.end());
     } else {
         pinSet_.insert(norm);
         pinOrder_.push_back(norm);

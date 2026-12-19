@@ -76,6 +76,119 @@ void PanelManager::setLauncherDragHover(bool hovering) {
     launcherDragHovering_ = hovering;
 }
 
+void PanelManager::triggerLauncherListTransition() {
+    const auto& T = Theme::instance();
+    if (T.reducedMotion) {
+        launcherListFade_.snap(1.0);
+        launcherListSlideY_.snap(0.0);
+        return;
+    }
+    launcherListFade_.restart(0.35, 1.0, 150.0, EasingType::OutCubic);
+    launcherListSlideY_.restartFrom(T.pxf(5), 0.0);
+}
+
+void PanelManager::launcherPokeScrollbar() {
+    if (launcherMaxScroll_ <= 0) return;
+    launcherScrollbarHoldMs_ = 900.0;
+    launcherScrollbarAlpha_.animateTo(1.0, 120.0, EasingType::OutCubic);
+}
+
+std::vector<std::pair<std::string, int>> PanelManager::launcherCaptureRowOrder() const {
+    auto& hub = ServiceHub::instance();
+    std::vector<std::pair<std::string, int>> order;
+    if (launcherShowHidden_) {
+        auto hidden = hub.apps.hiddenApps();
+        for (size_t i = 0; i < hidden.size(); ++i) {
+            order.push_back({"hid:" + hidden[i]->id, static_cast<int>(i)});
+        }
+        return order;
+    }
+    std::string trimmed = trimLauncherStr(launcherQuery_);
+    auto calc = Calculator::evaluate(launcherQuery_);
+    bool fileMode = launcherFilesOnly_ || launcherHasFilePrefix(trimmed);
+    bool extPat = launcherHasExtPattern(trimmed);
+    std::string effFileQ = launcherEffectiveFileQuery(trimmed);
+    bool fileActive = !calc.valid && (extPat || effFileQ.size() >= (fileMode ? 1u : 2u));
+
+    int idx = 0;
+    if (!fileMode) {
+        auto apps = hub.apps.search(launcherQuery_, 40);
+        for (const auto* a : apps) {
+            order.push_back({"app:" + a->id, idx++});
+        }
+    }
+    if (fileActive) {
+        for (const auto& f : hub.fileSearch.results()) {
+            order.push_back({"file:" + f.path, idx++});
+        }
+    }
+    return order;
+}
+
+void PanelManager::launcherApplyReorderFlip(const std::vector<std::pair<std::string, int>>& beforeOrder,
+                                            const std::string& toggledAppId) {
+    const auto& T = Theme::instance();
+    const float rowStep = T.pxf(52);
+    auto afterOrder = launcherCaptureRowOrder();
+    std::unordered_map<std::string, int> oldIndexMap;
+    oldIndexMap.reserve(beforeOrder.size());
+    for (const auto& kv : beforeOrder) oldIndexMap[kv.first] = kv.second;
+
+    const std::string toggledKey = toggledAppId.empty() ? std::string() : ("app:" + toggledAppId);
+    auto& hub = ServiceHub::instance();
+
+    for (const auto& kv : afterOrder) {
+        const auto& key = kv.first;
+        const int newIdx = kv.second;
+        auto& anim = launcherRowAnims_[key];
+        auto it = oldIndexMap.find(key);
+        if (it != oldIndexMap.end() && it->second != newIdx && !T.reducedMotion) {
+            float curOff = anim.offsetY.valuef();
+            float deltaY = static_cast<float>(it->second - newIdx) * rowStep + curOff;
+            anim.offsetY.restartFrom(deltaY, 0.0);
+        }
+        anim.lastIdx = newIdx;
+
+        if (!toggledKey.empty() && key == toggledKey) {
+            bool nowPinned = hub.apps.isPinned(toggledAppId);
+            anim.lastPinned = nowPinned;
+            anim.pinMix.setTarget(nowPinned ? 1.0 : 0.0);
+            if (!T.reducedMotion) {
+                anim.pinScale.restartFrom(nowPinned ? 1.38 : 0.72, 1.0);
+                anim.flashColor = nowPinned ? Theme::orange : Color(1.0f, 1.0f, 1.0f, 1.0f);
+                anim.flashAlpha.restart(nowPinned ? 0.30 : 0.18, 0.0, 260.0, EasingType::OutCubic);
+            }
+        }
+    }
+}
+
+void PanelManager::launcherTogglePinAnimated(const std::string& appId) {
+    auto beforeOrder = launcherCaptureRowOrder();
+    ServiceHub::instance().apps.togglePin(appId);
+    launcherApplyReorderFlip(beforeOrder, appId);
+}
+
+void PanelManager::launcherBeginLaunch(const std::string& rowKey) {
+    const auto& T = Theme::instance();
+    launcherLaunchKey_ = rowKey;
+    launcherPressedKey_.clear();
+    launcherPressedBtn_ = -1;
+
+    if (T.reducedMotion) {
+        launcherLaunchPendingCollapse_ = false;
+        launcherLaunchDelayMs_ = 0.0;
+        if (onRequestCollapse) onRequestCollapse();
+        return;
+    }
+
+    auto& anim = launcherRowAnims_[rowKey];
+    anim.rowScale.restartFrom(0.955, 1.0);
+    anim.flashColor = Color(1.0f, 1.0f, 1.0f, 1.0f);
+    anim.flashAlpha.restart(0.32, 0.0, 190.0, EasingType::OutCubic);
+    launcherLaunchDelayMs_ = 105.0;
+    launcherLaunchPendingCollapse_ = true;
+}
+
 void PanelManager::onPanelOpened(const std::string& panelName) {
     draggingMaster_ = false;
     draggingMic_ = false;
@@ -85,7 +198,20 @@ void PanelManager::onPanelOpened(const std::string& panelName) {
         launcherQuery_.clear();
         launcherSelected_ = 0;
         launcherScroll_ = 0;
+        launcherMaxScroll_ = 0;
         launcherScrollPos_.snap(0.0);
+        launcherRubberBand_.snap(0.0);
+        launcherSelIdxPos_.snap(0.0);
+        launcherSelAlpha_.snap(1.0);
+        launcherCapH_.snap(Theme::instance().pxf(22));
+        launcherCapColor_.snap(Theme::text);
+        launcherScrollbarAlpha_.snap(0.0);
+        launcherScrollbarHoldMs_ = 0.0;
+        launcherCalcMix_.snap(0.0);
+        launcherLastCalcValid_ = false;
+        launcherLastCalcExpr_.clear();
+        launcherLastCalcExtra_.clear();
+        launcherLastCalcFormatted_.clear();
         launcherHovered_ = -1;
         launcherFilesOnly_ = false;
         launcherShowHidden_ = false;
@@ -93,8 +219,21 @@ void PanelManager::onPanelOpened(const std::string& panelName) {
         launcherHiddenBtnHovered_ = false;
         launcherHoverActionIdx_ = -1;
         launcherHoverActionBtn_ = 0;
+        launcherPressedKey_.clear();
+        launcherPressedBtn_ = -1;
+        launcherLaunchKey_.clear();
+        launcherLaunchDelayMs_ = 0.0;
+        launcherLaunchPendingCollapse_ = false;
         launcherDeleteArmId_.clear();
         launcherDeleteArmTimerMs_ = 0.0;
+        launcherRowAnims_.clear();
+        if (Theme::instance().reducedMotion) {
+            launcherListFade_.snap(1.0);
+            launcherListSlideY_.snap(0.0);
+        } else {
+            launcherListFade_.restart(0.0, 1.0, 160.0, EasingType::OutCubic);
+            launcherListSlideY_.restartFrom(Theme::instance().pxf(8), 0.0);
+        }
         ServiceHub::instance().fileSearch.clear();
         caret_.resetBlink();
     } else if (panelName == "notifications") {
@@ -121,6 +260,10 @@ void PanelManager::onPanelClosed(const std::string& panelName) {
     draggingMic_ = false;
     draggingStreamIdx_ = -1;
     if (panelName == "launcher") {
+        launcherPressedKey_.clear();
+        launcherPressedBtn_ = -1;
+        launcherLaunchPendingCollapse_ = false;
+        launcherLaunchDelayMs_ = 0.0;
         ServiceHub::instance().fileSearch.clear();
     }
     p0OnClosed(panelName);
@@ -133,7 +276,20 @@ bool PanelManager::wantsTextInput(const std::string& panelName) const {
 
 bool PanelManager::isGeometryAnimating(const std::string& panelName) const {
     if (panelName == "launcher") {
-        return launcherScrollPos_.isRunning();
+        if (launcherScrollPos_.isRunning() || launcherRubberBand_.isRunning() ||
+            launcherSelIdxPos_.isRunning() || launcherCapH_.isRunning() ||
+            launcherListSlideY_.isRunning() || launcherCalcMix_.isRunning() ||
+            launcherLaunchPendingCollapse_) {
+            return true;
+        }
+        for (const auto& kv : launcherRowAnims_) {
+            const auto& a = kv.second;
+            if (a.offsetY.isRunning() || a.pinScale.isRunning() ||
+                a.rowScale.isRunning() || a.actionAlpha.isRunning()) {
+                return true;
+            }
+        }
+        return false;
     }
     if (panelName == "notifications") {
         return notifDndScale_.isRunning() || notifClearScale_.isRunning();
@@ -247,9 +403,68 @@ bool PanelManager::update(const std::string& panelName, double dtMs) {
     auto& hub = ServiceHub::instance();
 
     if (panelName == "launcher") {
+        const auto& T = Theme::instance();
         anim |= caret_.update(dtMs, true);
         launcherScrollPos_.setTarget(static_cast<double>(launcherScroll_));
-        anim |= launcherScrollPos_.update(dtMs);
+        bool scrollRunning = launcherScrollPos_.update(dtMs);
+        anim |= scrollRunning;
+        anim |= launcherRubberBand_.update(dtMs);
+        anim |= launcherSelIdxPos_.update(dtMs);
+        anim |= launcherSelAlpha_.update(dtMs);
+        anim |= launcherCapH_.update(dtMs);
+        anim |= launcherCapColor_.update(dtMs);
+        anim |= launcherListFade_.update(dtMs);
+        anim |= launcherListSlideY_.update(dtMs);
+        anim |= launcherCalcMix_.update(dtMs);
+
+        if (scrollRunning || launcherRubberBand_.isRunning()) {
+            launcherPokeScrollbar();
+        }
+        if (launcherScrollbarHoldMs_ > 0.0) {
+            launcherScrollbarHoldMs_ -= dtMs;
+            if (launcherScrollbarHoldMs_ <= 0.0) {
+                launcherScrollbarHoldMs_ = 0.0;
+                launcherScrollbarAlpha_.animateTo(0.0, 260.0, EasingType::OutCubic);
+            }
+            anim = true;
+        }
+        anim |= launcherScrollbarAlpha_.update(dtMs);
+
+        if (launcherLaunchPendingCollapse_) {
+            launcherLaunchDelayMs_ -= dtMs;
+            anim = true;
+            if (launcherLaunchDelayMs_ <= 0.0) {
+                launcherLaunchDelayMs_ = 0.0;
+                launcherLaunchPendingCollapse_ = false;
+                launcherLaunchKey_.clear();
+                if (onRequestCollapse) onRequestCollapse();
+                return true;
+            }
+        }
+
+        for (auto it = launcherRowAnims_.begin(); it != launcherRowAnims_.end();) {
+            auto& a = it->second;
+            double targetScale = (!launcherPressedKey_.empty() && launcherPressedBtn_ == 0 &&
+                                  it->first == launcherPressedKey_) ? 0.968 : 1.0;
+            a.rowScale.setTarget(targetScale);
+            bool ra = a.offsetY.update(dtMs);
+            ra |= a.pinScale.update(dtMs);
+            ra |= a.pinMix.update(dtMs);
+            ra |= a.actionAlpha.update(dtMs);
+            ra |= a.rowScale.update(dtMs);
+            ra |= a.flashAlpha.update(dtMs);
+            anim |= ra;
+
+            // Prune settled offscreen/removed rows to keep map tiny
+            if (!a.seenThisFrame && !ra && std::abs(a.offsetY.value()) < 0.1 &&
+                std::abs(a.rowScale.value() - 1.0) < 0.005 && a.flashAlpha.value() < 0.005) {
+                it = launcherRowAnims_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        (void)T;
+
         if (calcCopiedTimerMs_ > 0.0) {
             calcCopiedTimerMs_ -= dtMs;
             if (calcCopiedTimerMs_ <= 0.0) {
@@ -452,17 +667,33 @@ void PanelManager::drawLauncher(GlRenderer& gl, TextRenderer& tr, IconCache& ico
     gl.drawRoundedRect(0, curY, w, 1.0f, 0.0f, Color::rgba(1, 1, 1, 0.08f));
     curY += T.pxf(9);
 
-    // 2. Live Calculator Card (74px, radius 13px)
-    if (!launcherShowHidden_ && calc.valid) {
+    // 2. Live Calculator Card (74px, radius 13px) with smooth enter/exit
+    bool calcShown = (!launcherShowHidden_ && calc.valid);
+    if (calcShown) {
+        launcherLastCalcExpr_ = calc.expr;
+        launcherLastCalcExtra_ = calc.extra;
+        launcherLastCalcFormatted_ = calc.formatted;
+    }
+    if (calcShown != launcherLastCalcValid_) {
+        launcherLastCalcValid_ = calcShown;
+        launcherCalcMix_.animateTo(calcShown ? 1.0 : 0.0,
+                                   calcShown ? 180.0 : 110.0,
+                                   calcShown ? EasingType::OutCubic : EasingType::InQuad);
+    }
+    float calcMix = launcherCalcMix_.valuef();
+    if (calcMix > 0.01f && !launcherLastCalcFormatted_.empty()) {
         float cardH = T.pxf(74);
         bool focusedCard = (launcherSelected_ == -1);
-        bool justCopied = (!calcJustCopied_.empty() && calcJustCopied_ == calc.formatted);
+        bool justCopied = (!calcJustCopied_.empty() && calcJustCopied_ == launcherLastCalcFormatted_);
         Color cardBg = justCopied ? Theme::ok.withAlpha(0.22f)
                      : focusedCard ? Theme::orange.withAlpha(0.14f)
                      : Color::rgba(1, 1, 1, 0.06f);
         Color cardBd = justCopied ? Theme::ok.withAlpha(0.65f)
                      : focusedCard ? Theme::orange.withAlpha(0.45f)
                      : Color::rgba(1, 1, 1, 0.10f);
+        float cScale = 0.96f + 0.04f * calcMix;
+        float cSlide = (1.0f - calcMix) * -T.pxf(6);
+        gl.pushTransform(0.0f, cSlide, cScale, cScale, w * 0.5f, curY + cardH * 0.5f, calcMix);
         gl.drawRoundedRect(0, curY, w, cardH, T.pxf(13), cardBg, 1.0f, cardBd);
 
         float capH = focusedCard ? T.pxf(34) : T.pxf(16);
@@ -470,12 +701,12 @@ void PanelManager::drawLauncher(GlRenderer& gl, TextRenderer& tr, IconCache& ico
                            T.pxf(1.5f), justCopied ? Theme::ok : Theme::orange);
 
         TextStyle exprSt{T.fontFamily, T.px(11), FontWeight::Medium, false, 0, static_cast<int>(w - T.pxf(120))};
-        std::string exprLabel = calc.expr + " =";
-        if (!calc.extra.empty()) exprLabel += "  (" + calc.extra + ")";
+        std::string exprLabel = launcherLastCalcExpr_ + " =";
+        if (!launcherLastCalcExtra_.empty()) exprLabel += "  (" + launcherLastCalcExtra_ + ")";
         tr.drawTextVCentered(gl, exprLabel, T.pxf(16), curY + T.pxf(20), exprSt, Theme::text2);
 
         TextStyle valSt{T.fontFamily, T.px(22), FontWeight::Bold, true, 0, static_cast<int>(w - T.pxf(115))};
-        tr.drawTextVCentered(gl, calc.formatted, T.pxf(16), curY + T.pxf(49), valSt, Theme::text);
+        tr.drawTextVCentered(gl, launcherLastCalcFormatted_, T.pxf(16), curY + T.pxf(49), valSt, Theme::text);
 
         float btnW = T.pxf(72);
         float btnH = T.pxf(32);
@@ -490,8 +721,9 @@ void PanelManager::drawLauncher(GlRenderer& gl, TextRenderer& tr, IconCache& ico
         tr.drawTextVCentered(gl, justCopied ? "Copied" : "Copy",
                              bx + T.pxf(27), by + btnH * 0.5f, btnSt,
                              justCopied ? Theme::green : Theme::text);
+        gl.popTransform();
 
-        curY += cardH + T.pxf(8);
+        curY += (cardH + T.pxf(8)) * calcMix;
     }
 
     // 3. Build unified list: apps + files (or hidden apps)
@@ -570,12 +802,16 @@ void PanelManager::drawLauncher(GlRenderer& gl, TextRenderer& tr, IconCache& ico
     };
 
     if (rows.empty()) {
+        launcherMaxScroll_ = 0;
+        launcherSelAlpha_.setTarget(0.0);
         const char* emptyMsg = launcherShowHidden_ ? "No hidden applications"
                              : (fileActive && hub.fileSearch.searching()) ? "Searching files..."
                              : fileMode ? "No matching files"
                              : "No matching applications";
         TextStyle emptySt{T.fontFamily, T.px(12), FontWeight::Regular};
+        gl.pushTransform(0.0f, launcherListSlideY_.valuef(), 1.0f, 1.0f, 0.0f, 0.0f, launcherListFade_.valuef());
         tr.drawTextCentered(gl, emptyMsg, w * 0.5f, curY + T.pxf(24), emptySt, Theme::text3);
+        gl.popTransform();
         drawBottomHintAndOverlay();
         return;
     }
@@ -585,36 +821,148 @@ void PanelManager::drawLauncher(GlRenderer& gl, TextRenderer& tr, IconCache& ico
     float availH = std::max(rowH, listBottom - curY);
     int visibleRows = std::max(1, static_cast<int>(std::floor((availH + T.pxf(2)) / rowStep)));
     int maxScroll = std::max(0, static_cast<int>(rows.size()) - visibleRows);
+    launcherVisibleRows_ = visibleRows;
+    launcherMaxScroll_ = maxScroll;
     launcherScroll_ = std::clamp(launcherScroll_, 0, maxScroll);
     launcherScrollPos_.setTarget(static_cast<double>(launcherScroll_));
     if (launcherSelected_ >= static_cast<int>(rows.size())) {
         launcherSelected_ = static_cast<int>(rows.size()) - 1;
     }
 
-    float scrollOffset = static_cast<float>(launcherScrollPos_.value());
-    int firstIdx = std::max(0, static_cast<int>(std::floor(scrollOffset)) - 1);
+    // Update moving selection indicator targets
+    bool hasValidSel = (launcherSelected_ >= 0 && launcherSelected_ < static_cast<int>(rows.size()));
+    launcherSelAlpha_.setTarget(hasValidSel ? 1.0 : 0.0);
+    if (hasValidSel) {
+        launcherSelIdxPos_.setTarget(static_cast<double>(launcherSelected_));
+        const auto& selU = rows[static_cast<size_t>(launcherSelected_)];
+        launcherCapColor_.animateTo((selU.kind == 1) ? Theme::blue : Theme::text, 140.0, EasingType::OutCubic);
+        launcherCapH_.setTarget(T.pxf(22));
+    } else {
+        launcherCapH_.setTarget(T.pxf(6));
+    }
+
+    // Mark row animations unseen before rendering
+    for (auto& kv : launcherRowAnims_) kv.second.seenThisFrame = false;
+
+    float baseScrollOffset = static_cast<float>(launcherScrollPos_.value());
+    float rubberOffset = static_cast<float>(launcherRubberBand_.value());
+    float scrollOffset = baseScrollOffset + rubberOffset;
+    int firstIdx = std::max(0, static_cast<int>(std::floor(scrollOffset)) - 2);
     int lastIdx = std::min(static_cast<int>(rows.size()) - 1,
-                           static_cast<int>(std::ceil(scrollOffset)) + visibleRows);
+                           static_cast<int>(std::ceil(scrollOffset)) + visibleRows + 1);
+
+    float listFade = launcherListFade_.valuef();
+    float listSlideY = launcherListSlideY_.valuef();
 
     gl.pushClip(0.0f, curY, w, availH);
+    gl.pushTransform(0.0f, listSlideY, 1.0f, 1.0f, 0.0f, 0.0f, listFade);
+
+    // Unified sliding selection highlight pill (drawn behind rows)
+    float selAlpha = launcherSelAlpha_.valuef();
+    if (selAlpha > 0.01f) {
+        float selIdxF = launcherSelIdxPos_.valuef();
+        float selY = curY + (selIdxF - scrollOffset) * rowStep;
+        float selScale = 1.0f;
+        if (hasValidSel) {
+            const auto& su = rows[static_cast<size_t>(launcherSelected_)];
+            std::string sk = (su.kind == 0 && su.app) ? ("app:" + su.app->id)
+                           : (su.kind == 1 && su.file) ? ("file:" + su.file->path)
+                           : (su.kind == 2 && su.app) ? ("hid:" + su.app->id) : "";
+            auto sit = launcherRowAnims_.find(sk);
+            if (sit != launcherRowAnims_.end() && std::abs(sit->second.offsetY.valuef()) <= 0.5f) {
+                selScale = sit->second.rowScale.valuef();
+            }
+        }
+        gl.pushTransform(0.0f, 0.0f, selScale, selScale, w * 0.5f, selY + rowH * 0.5f, selAlpha);
+        gl.drawRoundedRect(0, selY, w, rowH, T.pxf(11), Color::rgba(1, 1, 1, 0.11f));
+        float capH = std::max(T.pxf(4), launcherCapH_.valuef());
+        gl.drawRoundedRect(T.pxf(4), selY + (rowH - capH) * 0.5f, T.pxf(3), capH,
+                           T.pxf(1.5f), launcherCapColor_.value());
+        gl.popTransform();
+    }
 
     int iconPx = T.px(22);
     float actS = T.pxf(24);
+    float sbReserve = (maxScroll > 0 && launcherScrollbarAlpha_.valuef() > 0.01f) ? T.pxf(5) : 0.0f;
+
+    auto getRowKey = [](const UnifiedRow& u) -> std::string {
+        if (u.kind == 0 && u.app) return "app:" + u.app->id;
+        if (u.kind == 1 && u.file) return "file:" + u.file->path;
+        if (u.kind == 2 && u.app) return "hid:" + u.app->id;
+        return "";
+    };
+
+    // Prepare row animation states & split into stationary vs flying/elevated pass
+    std::vector<int> normalPass;
+    std::vector<int> elevatedPass;
+    normalPass.reserve(static_cast<size_t>(std::max(0, lastIdx - firstIdx + 1)));
+
     for (int idx = firstIdx; idx <= lastIdx; ++idx) {
         const auto& u = rows[static_cast<size_t>(idx)];
-        float ry = curY + (static_cast<float>(idx) - scrollOffset) * rowStep;
-        if (ry + rowH < curY || ry > curY + availH) continue;
+        std::string key = getRowKey(u);
+        auto& anim = launcherRowAnims_[key];
+        anim.seenThisFrame = true;
+        if (!anim.initialized) {
+            anim.initialized = true;
+            anim.lastIdx = idx;
+            bool isPinned = (u.kind == 0 && u.app && u.app->pinned);
+            anim.lastPinned = isPinned;
+            anim.pinMix.snap(isPinned ? 1.0 : 0.0);
+            bool showInit = (idx == launcherSelected_ || idx == launcherHovered_);
+            anim.actionAlpha.snap(showInit ? 1.0 : 0.0);
+        }
+
+        float ry = curY + (static_cast<float>(idx) - scrollOffset) * rowStep + anim.offsetY.valuef();
+        if (ry + rowH < curY - T.pxf(8) || ry > curY + availH + T.pxf(8)) continue;
+
+        bool elevated = (std::abs(anim.offsetY.valuef()) > 0.5f) ||
+                        (key == launcherPressedKey_) || (key == launcherLaunchKey_);
+        if (elevated) elevatedPass.push_back(idx);
+        else normalPass.push_back(idx);
+    }
+
+    auto renderRow = [&](int idx, bool elevated) {
+        const auto& u = rows[static_cast<size_t>(idx)];
+        std::string key = getRowKey(u);
+        auto& anim = launcherRowAnims_[key];
+        float offY = anim.offsetY.valuef();
+        float ry = curY + (static_cast<float>(idx) - scrollOffset) * rowStep + offY;
         float rcy = ry + rowH * 0.5f;
         bool sel = (idx == launcherSelected_);
         bool hov = (idx == launcherHovered_);
+        float rScale = anim.rowScale.valuef();
+        float flashA = anim.flashAlpha.valuef();
 
-        if (sel || hov) {
-            gl.drawRoundedRect(0, ry, w, rowH, T.pxf(11),
-                               sel ? Color::rgba(1, 1, 1, 0.11f) : Color::rgba(1, 1, 1, 0.06f));
+        bool showActs = false;
+        if (u.kind == 0 && u.app) {
+            showActs = sel || hov || (launcherDeleteArmId_ == u.app->id);
+            bool isPinned = u.app->pinned;
+            if (isPinned != anim.lastPinned) {
+                anim.lastPinned = isPinned;
+                anim.pinMix.setTarget(isPinned ? 1.0 : 0.0);
+            }
+        } else if (u.kind == 1 && u.file) {
+            showActs = sel || hov;
+        } else if (u.kind == 2 && u.app) {
+            showActs = true;
         }
-        if (sel) {
-            gl.drawRoundedRect(T.pxf(4), ry + (rowH - T.pxf(22)) * 0.5f, T.pxf(3), T.pxf(22),
-                               T.pxf(1.5f), (u.kind == 1) ? Theme::blue : Theme::text);
+        anim.actionAlpha.setTarget(showActs ? 1.0 : 0.0);
+        float actAlpha = anim.actionAlpha.valuef();
+        float actSlide = (1.0f - actAlpha) * T.pxf(6);
+
+        gl.pushTransform(0.0f, 0.0f, rScale, rScale, w * 0.5f, rcy, 1.0f);
+
+        // Elevated/flying rows draw a subtle opaque-ish backdrop so they glide cleanly over others
+        if (elevated && std::abs(offY) > 0.5f) {
+            gl.drawRoundedRect(0, ry, w, rowH, T.pxf(11), Color::rgba(0.09f, 0.09f, 0.10f, 0.92f),
+                               1.0f, Color::rgba(1, 1, 1, 0.10f));
+        } else if (hov && !sel) {
+            gl.drawRoundedRect(0, ry, w, rowH, T.pxf(11), Color::rgba(1, 1, 1, 0.055f));
+        }
+
+        // Launch / pin flash highlight
+        if (flashA > 0.005f) {
+            gl.drawRoundedRect(0, ry, w, rowH, T.pxf(11), anim.flashColor.withAlpha(flashA));
         }
 
         // Icon backdrop (34x34, radius 9)
@@ -625,10 +973,11 @@ void PanelManager::drawLauncher(GlRenderer& gl, TextRenderer& tr, IconCache& ico
 
         LauncherRowHit hit;
         hit.kind = u.kind;
+        hit.key = key;
         hit.index = idx;
         hit.rowRect = Rect{0, ry, w, rowH};
 
-        float rightLimit = w - T.pxf(12);
+        float rightLimit = w - T.pxf(12) - sbReserve;
         if (u.kind == 0 && u.app) {
             hit.idOrPath = u.app->id;
             GLuint tex = icons.getTexture(u.app->icon, iconPx * 2);
@@ -641,23 +990,31 @@ void PanelManager::drawLauncher(GlRenderer& gl, TextRenderer& tr, IconCache& ico
                 tr.drawIcon(gl, "apps", boxX + boxS * 0.5f, boxY + boxS * 0.5f, T.px(18), Theme::text2);
             }
 
+            float pinMix = anim.pinMix.valuef();
+            float pinSc = anim.pinScale.valuef();
+            Color pinIconCol = Color::lerp(Theme::text3, Theme::orange, pinMix);
+
             // Right action buttons: Pin + Hide + Delete (if user-deletable)
-            bool showActs = sel || hov || (launcherDeleteArmId_ == u.app->id);
-            if (showActs) {
-                float rightEdge = w - T.pxf(10);
+            if (showActs || actAlpha > 0.01f) {
+                float rightEdge = w - T.pxf(10) - sbReserve;
+                Rect delR{};
+                float delW = 0.0f;
+                bool confirming = (launcherDeleteArmId_ == u.app->id);
                 if (u.app->userDeletable) {
-                    bool confirming = (launcherDeleteArmId_ == u.app->id);
                     bool delHov = (launcherHoverActionIdx_ == idx && launcherHoverActionBtn_ == 3);
                     float delH = T.pxf(26);
-                    float delW = T.pxf(26);
+                    delW = T.pxf(26);
                     TextStyle delSt{T.fontFamily, T.px(10), FontWeight::Bold};
                     if (confirming) {
                         int dtw = 0, dth = 0;
                         tr.measureText("Delete?", delSt, dtw, dth);
                         delW = static_cast<float>(dtw) + T.pxf(12);
                     }
-                    Rect delR{rightEdge - delW, rcy - delH * 0.5f, delW, delH};
-                    hit.deleteRect = delR;
+                    delR = Rect{rightEdge - delW, rcy - delH * 0.5f, delW, delH};
+                    if (showActs) hit.deleteRect = delR;
+                    rightEdge = delR.x - T.pxf(4);
+
+                    gl.pushTransform(actSlide, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, actAlpha);
                     Color delBg = confirming ? Theme::red.withAlpha(0.28f)
                                 : (delHov ? Theme::red.withAlpha(0.18f) : Color::rgba(1, 1, 1, 0.08f));
                     gl.drawRoundedRect(delR.x, delR.y, delW, delH, T.pxf(7), delBg);
@@ -667,33 +1024,58 @@ void PanelManager::drawLauncher(GlRenderer& gl, TextRenderer& tr, IconCache& ico
                         tr.drawIcon(gl, "delete_outline", delR.x + delW * 0.5f, rcy, T.px(14),
                                     delHov ? Theme::red : Theme::text2);
                     }
-                    rightEdge = delR.x - T.pxf(4);
+                    gl.popTransform();
                 }
 
                 Rect hideR{rightEdge - actS, rcy - actS * 0.5f, actS, actS};
                 Rect pinR{hideR.x - T.pxf(4) - actS, rcy - actS * 0.5f, actS, actS};
-                hit.pinOrFolderRect = pinR;
-                hit.hideOrUnhideRect = hideR;
-                hit.rowRect.w = pinR.x - T.pxf(4);
-                rightLimit = pinR.x - T.pxf(6);
+                if (showActs) {
+                    hit.pinOrFolderRect = pinR;
+                    hit.hideOrUnhideRect = hideR;
+                    hit.rowRect.w = pinR.x - T.pxf(4);
+                    rightLimit = pinR.x - T.pxf(6);
+                } else if (pinMix > 0.05f) {
+                    rightLimit = w - T.pxf(34) - sbReserve;
+                }
 
                 bool pinHov = (launcherHoverActionIdx_ == idx && launcherHoverActionBtn_ == 1);
                 bool hideHov = (launcherHoverActionIdx_ == idx && launcherHoverActionBtn_ == 2);
-                if (pinHov || u.app->pinned) {
-                    gl.drawRoundedRect(pinR.x, pinR.y, actS, actS, T.pxf(6),
-                                       u.app->pinned ? Theme::orange.withAlpha(0.18f) : Color::rgba(1, 1, 1, 0.10f));
-                }
-                tr.drawIcon(gl, "push_pin", pinR.x + actS * 0.5f, rcy, T.px(14),
-                            u.app->pinned ? Theme::orange : (pinHov ? Theme::text : Theme::text3));
+                bool pinPressed = (launcherPressedKey_ == key && launcherPressedBtn_ == 1);
+                float pBtnSc = pinPressed ? 0.86f : (pinHov ? 1.08f : 1.0f);
 
+                gl.pushTransform(actSlide, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, actAlpha);
+                if (pinHov || pinMix > 0.02f) {
+                    Color pBg = Color::lerp(pinHov ? Color::rgba(1, 1, 1, 0.10f) : Color::rgba(1, 1, 1, 0.0f),
+                                            Theme::orange.withAlpha(0.20f), pinMix);
+                    gl.pushTransform(0.0f, 0.0f, pBtnSc, pBtnSc, pinR.x + actS * 0.5f, rcy, 1.0f);
+                    gl.drawRoundedRect(pinR.x, pinR.y, actS, actS, T.pxf(6), pBg);
+                    gl.popTransform();
+                }
+                gl.pushTransform(0.0f, 0.0f, pinSc * pBtnSc, pinSc * pBtnSc, pinR.x + actS * 0.5f, rcy, 1.0f);
+                tr.drawIcon(gl, "push_pin", pinR.x + actS * 0.5f, rcy, T.px(14),
+                            (pinHov && pinMix < 0.5f) ? Theme::text : pinIconCol);
+                gl.popTransform();
+
+                bool hidePressed = (launcherPressedKey_ == key && launcherPressedBtn_ == 2);
+                float hBtnSc = hidePressed ? 0.86f : (hideHov ? 1.08f : 1.0f);
+                gl.pushTransform(0.0f, 0.0f, hBtnSc, hBtnSc, hideR.x + actS * 0.5f, rcy, 1.0f);
                 if (hideHov) {
                     gl.drawRoundedRect(hideR.x, hideR.y, actS, actS, T.pxf(6), Theme::red.withAlpha(0.16f));
                 }
                 tr.drawIcon(gl, "visibility_off", hideR.x + actS * 0.5f, rcy, T.px(14),
                             hideHov ? Theme::red : Theme::text3);
-            } else if (u.app->pinned) {
-                tr.drawIcon(gl, "push_pin", w - T.pxf(20), rcy, T.px(13), Theme::orange.mulAlpha(0.85f));
-                rightLimit = w - T.pxf(34);
+                gl.popTransform();
+                gl.popTransform();
+            }
+
+            // Resting pinned badge (cross-fades inversely with action buttons)
+            if (pinMix > 0.02f && actAlpha < 0.99f) {
+                float badgeA = (1.0f - actAlpha) * pinMix * 0.88f;
+                float bx = w - T.pxf(20) - sbReserve;
+                gl.pushTransform(0.0f, 0.0f, pinSc, pinSc, bx, rcy, badgeA);
+                tr.drawIcon(gl, "push_pin", bx, rcy, T.px(13), Theme::orange);
+                gl.popTransform();
+                if (!showActs) rightLimit = w - T.pxf(34) - sbReserve;
             }
 
             float tx = boxX + boxS + T.pxf(12);
@@ -711,15 +1093,19 @@ void PanelManager::drawLauncher(GlRenderer& gl, TextRenderer& tr, IconCache& ico
             hit.isDir = u.file->isDir;
             tr.drawIcon(gl, u.file->icon, boxX + boxS * 0.5f, boxY + boxS * 0.5f, T.px(18), u.file->iconColor);
 
-            Rect fldR{w - T.pxf(10) - actS, rcy - actS * 0.5f, actS, actS};
-            hit.pinOrFolderRect = fldR;
-            hit.rowRect.w = fldR.x - T.pxf(4);
-            rightLimit = fldR.x - T.pxf(6);
+            Rect fldR{w - T.pxf(10) - sbReserve - actS, rcy - actS * 0.5f, actS, actS};
+            if (showActs) {
+                hit.pinOrFolderRect = fldR;
+                hit.rowRect.w = fldR.x - T.pxf(4);
+                rightLimit = fldR.x - T.pxf(6);
+            }
             bool fldHov = (launcherHoverActionIdx_ == idx && launcherHoverActionBtn_ == 1);
-            if (sel || hov) {
+            if (showActs || actAlpha > 0.01f) {
+                gl.pushTransform(actSlide, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, actAlpha);
                 if (fldHov) gl.drawRoundedRect(fldR.x, fldR.y, actS, actS, T.pxf(6), Color::rgba(1, 1, 1, 0.12f));
                 tr.drawIcon(gl, "folder_open", fldR.x + actS * 0.5f, rcy, T.px(14),
                             fldHov ? Theme::blue : Theme::text3);
+                gl.popTransform();
             }
 
             float tx = boxX + boxS + T.pxf(12);
@@ -741,7 +1127,7 @@ void PanelManager::drawLauncher(GlRenderer& gl, TextRenderer& tr, IconCache& ico
                 tr.drawIcon(gl, "apps", boxX + boxS * 0.5f, boxY + boxS * 0.5f, T.px(18), Theme::text3);
             }
 
-            float rightEdge = w - T.pxf(10);
+            float rightEdge = w - T.pxf(10) - sbReserve;
             if (u.app->userDeletable) {
                 bool confirming = (launcherDeleteArmId_ == u.app->id);
                 bool delHov = (launcherHoverActionIdx_ == idx && launcherHoverActionBtn_ == 3);
@@ -785,7 +1171,52 @@ void PanelManager::drawLauncher(GlRenderer& gl, TextRenderer& tr, IconCache& ico
             tr.drawTextVCentered(gl, "Hidden · click eye or Enter to restore", tx, ry + T.pxf(34), subSt, Theme::text3);
         }
 
+        gl.popTransform();
         launcherRowHits_.push_back(std::move(hit));
+    };
+
+    for (int idx : normalPass) renderRow(idx, false);
+    for (int idx : elevatedPass) renderRow(idx, true);
+
+    gl.popTransform(); // listFade + listSlideY
+
+    // Soft top & bottom edge fades when content extends past clip bounds
+    float fadeH = T.pxf(18);
+    float topHiddenPx = std::max(0.0f, scrollOffset * rowStep);
+    float botHiddenPx = std::max(0.0f, (static_cast<float>(maxScroll) - scrollOffset) * rowStep);
+    float topFadeMix = std::clamp(topHiddenPx / fadeH, 0.0f, 1.0f);
+    float botFadeMix = std::clamp(botHiddenPx / fadeH, 0.0f, 1.0f);
+    constexpr int kFadeBands = 8;
+    float bandH = fadeH / static_cast<float>(kFadeBands);
+    if (topFadeMix > 0.02f) {
+        for (int b = 0; b < kFadeBands; ++b) {
+            float t = static_cast<float>(b) / static_cast<float>(kFadeBands);
+            float a = (1.0f - t) * (1.0f - t) * topFadeMix * 0.85f;
+            gl.drawRoundedRect(0.0f, curY + static_cast<float>(b) * bandH, w, bandH + 0.5f, 0.0f,
+                               Theme::bg.withAlpha(a));
+        }
+    }
+    if (botFadeMix > 0.02f) {
+        for (int b = 0; b < kFadeBands; ++b) {
+            float t = static_cast<float>(b + 1) / static_cast<float>(kFadeBands);
+            float a = t * t * botFadeMix * 0.85f;
+            gl.drawRoundedRect(0.0f, curY + availH - fadeH + static_cast<float>(b) * bandH, w, bandH + 0.5f, 0.0f,
+                               Theme::bg.withAlpha(a));
+        }
+    }
+
+    // Thin auto-hiding scrollbar on the right edge
+    float sbAlpha = launcherScrollbarAlpha_.valuef();
+    if (maxScroll > 0 && sbAlpha > 0.01f) {
+        float totalContentH = static_cast<float>(rows.size()) * rowStep;
+        float trackPad = T.pxf(4);
+        float trackH = std::max(T.pxf(20), availH - trackPad * 2.0f);
+        float thumbH = std::max(T.pxf(22), trackH * (availH / std::max(availH, totalContentH)));
+        float frac = std::clamp(scrollOffset / std::max(1.0f, static_cast<float>(maxScroll)), 0.0f, 1.0f);
+        float thumbY = curY + trackPad + frac * (trackH - thumbH);
+        float sbW = T.pxf(3);
+        gl.drawRoundedRect(w - sbW - T.pxf(1), thumbY, sbW, thumbH, sbW * 0.5f,
+                           Color::rgba(1.0f, 1.0f, 1.0f, 0.30f * sbAlpha));
     }
 
     gl.popClip();
@@ -1542,15 +1973,97 @@ bool PanelManager::onPointerButton(const std::string& panelName, float lx, float
         draggingMaster_ = false;
         draggingMic_ = false;
         draggingStreamIdx_ = -1;
+
+        if (panelName == "launcher" && !launcherPressedKey_.empty()) {
+            std::string pressedKey = launcherPressedKey_;
+            int pressedBtn = launcherPressedBtn_;
+            launcherPressedKey_.clear();
+            launcherPressedBtn_ = -1;
+
+            if (launcherLaunchPendingCollapse_) return true;
+
+            for (const auto& rh : launcherRowHits_) {
+                if (rh.key != pressedKey) continue;
+                if (pressedBtn == 3 && (rh.kind == 0 || rh.kind == 2) &&
+                    rh.deleteRect.w > 0 && rh.deleteRect.contains(lx, ly)) {
+                    if (launcherDeleteArmId_ == rh.idOrPath) {
+                        auto before = launcherCaptureRowOrder();
+                        launcherDeleteArmId_.clear();
+                        launcherDeleteArmTimerMs_ = 0.0;
+                        hub.apps.removeUserApp(rh.idOrPath);
+                        launcherApplyReorderFlip(before, "");
+                        if (launcherShowHidden_ && hub.apps.hiddenCount() == 0) {
+                            launcherShowHidden_ = false;
+                            triggerLauncherListTransition();
+                        }
+                    } else {
+                        launcherDeleteArmId_ = rh.idOrPath;
+                        launcherDeleteArmTimerMs_ = 3000.0;
+                    }
+                    return true;
+                }
+                if (rh.kind == 0) {
+                    if (pressedBtn == 1 && rh.pinOrFolderRect.w > 0 && rh.pinOrFolderRect.contains(lx, ly)) {
+                        launcherTogglePinAnimated(rh.idOrPath);
+                        return true;
+                    }
+                    if (pressedBtn == 2 && rh.hideOrUnhideRect.w > 0 && rh.hideOrUnhideRect.contains(lx, ly)) {
+                        auto before = launcherCaptureRowOrder();
+                        hub.apps.hideApp(rh.idOrPath);
+                        launcherApplyReorderFlip(before, "");
+                        return true;
+                    }
+                    if (pressedBtn == 0 && rh.rowRect.contains(lx, ly)) {
+                        for (const auto& a : hub.apps.allApps()) {
+                            if (a.id == rh.idOrPath) {
+                                hub.apps.launch(a);
+                                launcherBeginLaunch(rh.key);
+                                return true;
+                            }
+                        }
+                    }
+                } else if (rh.kind == 1) {
+                    if (pressedBtn == 1 && rh.pinOrFolderRect.w > 0 && rh.pinOrFolderRect.contains(lx, ly)) {
+                        hub.fileSearch.open(rh.isDir ? rh.idOrPath : rh.dirPath);
+                        launcherBeginLaunch(rh.key);
+                        return true;
+                    }
+                    if (pressedBtn == 0 && rh.rowRect.contains(lx, ly)) {
+                        hub.fileSearch.open(rh.idOrPath);
+                        launcherBeginLaunch(rh.key);
+                        return true;
+                    }
+                } else if (rh.kind == 2) {
+                    bool hitBtn = (pressedBtn == 2 && rh.hideOrUnhideRect.w > 0 && rh.hideOrUnhideRect.contains(lx, ly));
+                    bool hitRow = (pressedBtn == 0 && rh.rowRect.contains(lx, ly));
+                    if (hitBtn || hitRow) {
+                        auto before = launcherCaptureRowOrder();
+                        hub.apps.unhideApp(rh.idOrPath);
+                        launcherApplyReorderFlip(before, "");
+                        if (hub.apps.hiddenCount() == 0) {
+                            launcherShowHidden_ = false;
+                            triggerLauncherListTransition();
+                        }
+                        return true;
+                    }
+                }
+                break;
+            }
+            return true;
+        }
         return false;
     }
 
     if (panelName == "launcher") {
+        if (launcherLaunchPendingCollapse_) return true;
+
         if (!launcherQuery_.empty() && launcherClearBtn_.contains(lx, ly)) {
             launcherQuery_.clear();
             launcherSelected_ = 0;
             launcherScroll_ = 0;
+            launcherScrollPos_.setTarget(0.0);
             syncLauncherFileSearch();
+            triggerLauncherListTransition();
             return true;
         }
         if (launcherFilesBtn_.contains(lx, ly)) {
@@ -1558,7 +2071,9 @@ bool PanelManager::onPointerButton(const std::string& panelName, float lx, float
             launcherShowHidden_ = false;
             launcherSelected_ = 0;
             launcherScroll_ = 0;
+            launcherScrollPos_.setTarget(0.0);
             syncLauncherFileSearch();
+            triggerLauncherListTransition();
             return true;
         }
         if (launcherHiddenBtn_.w > 0 && launcherHiddenBtn_.contains(lx, ly)) {
@@ -1566,7 +2081,9 @@ bool PanelManager::onPointerButton(const std::string& panelName, float lx, float
             launcherFilesOnly_ = false;
             launcherSelected_ = 0;
             launcherScroll_ = 0;
+            launcherScrollPos_.setTarget(0.0);
             syncLauncherFileSearch();
+            triggerLauncherListTransition();
             return true;
         }
         auto calc = Calculator::evaluate(launcherQuery_);
@@ -1579,55 +2096,28 @@ bool PanelManager::onPointerButton(const std::string& panelName, float lx, float
         }
         for (const auto& rh : launcherRowHits_) {
             if ((rh.kind == 0 || rh.kind == 2) && rh.deleteRect.w > 0 && rh.deleteRect.contains(lx, ly)) {
-                if (launcherDeleteArmId_ == rh.idOrPath) {
-                    launcherDeleteArmId_.clear();
-                    launcherDeleteArmTimerMs_ = 0.0;
-                    hub.apps.removeUserApp(rh.idOrPath);
-                    if (launcherShowHidden_ && hub.apps.hiddenCount() == 0) {
-                        launcherShowHidden_ = false;
-                    }
-                } else {
-                    launcherDeleteArmId_ = rh.idOrPath;
-                    launcherDeleteArmTimerMs_ = 3000.0;
-                }
+                launcherPressedKey_ = rh.key;
+                launcherPressedBtn_ = 3;
+                launcherSelected_ = rh.index;
                 return true;
             }
-            if (rh.kind == 0) {
-                if (rh.pinOrFolderRect.w > 0 && rh.pinOrFolderRect.contains(lx, ly)) {
-                    hub.apps.togglePin(rh.idOrPath);
-                    return true;
-                }
-                if (rh.hideOrUnhideRect.w > 0 && rh.hideOrUnhideRect.contains(lx, ly)) {
-                    hub.apps.hideApp(rh.idOrPath);
-                    return true;
-                }
-                if (rh.rowRect.contains(lx, ly)) {
-                    for (const auto& a : hub.apps.allApps()) {
-                        if (a.id == rh.idOrPath) {
-                            hub.apps.launch(a);
-                            if (onRequestCollapse) onRequestCollapse();
-                            return true;
-                        }
-                    }
-                }
-            } else if (rh.kind == 1) {
-                if (rh.pinOrFolderRect.w > 0 && rh.pinOrFolderRect.contains(lx, ly)) {
-                    hub.fileSearch.open(rh.isDir ? rh.idOrPath : rh.dirPath);
-                    if (onRequestCollapse) onRequestCollapse();
-                    return true;
-                }
-                if (rh.rowRect.contains(lx, ly)) {
-                    hub.fileSearch.open(rh.idOrPath);
-                    if (onRequestCollapse) onRequestCollapse();
-                    return true;
-                }
-            } else if (rh.kind == 2) {
-                if ((rh.hideOrUnhideRect.w > 0 && rh.hideOrUnhideRect.contains(lx, ly)) ||
-                    rh.rowRect.contains(lx, ly)) {
-                    hub.apps.unhideApp(rh.idOrPath);
-                    if (hub.apps.hiddenCount() == 0) launcherShowHidden_ = false;
-                    return true;
-                }
+            if ((rh.kind == 0 || rh.kind == 1) && rh.pinOrFolderRect.w > 0 && rh.pinOrFolderRect.contains(lx, ly)) {
+                launcherPressedKey_ = rh.key;
+                launcherPressedBtn_ = 1;
+                launcherSelected_ = rh.index;
+                return true;
+            }
+            if ((rh.kind == 0 || rh.kind == 2) && rh.hideOrUnhideRect.w > 0 && rh.hideOrUnhideRect.contains(lx, ly)) {
+                launcherPressedKey_ = rh.key;
+                launcherPressedBtn_ = 2;
+                launcherSelected_ = rh.index;
+                return true;
+            }
+            if (rh.rowRect.contains(lx, ly)) {
+                launcherPressedKey_ = rh.key;
+                launcherPressedBtn_ = 0;
+                launcherSelected_ = rh.index;
+                return true;
             }
         }
         return false;
@@ -1755,7 +2245,14 @@ bool PanelManager::onPointerButton(const std::string& panelName, float lx, float
 bool PanelManager::onWheel(const std::string& panelName, float deltaY) {
     int step = (deltaY > 0.0f) ? -1 : 1;
     if (panelName == "launcher") {
-        launcherScroll_ = std::max(0, launcherScroll_ + step);
+        if (step < 0 && launcherScroll_ <= 0) {
+            if (!Theme::instance().reducedMotion) launcherRubberBand_.restartFrom(-0.34, 0.0);
+        } else if (step > 0 && launcherScroll_ >= launcherMaxScroll_) {
+            if (!Theme::instance().reducedMotion) launcherRubberBand_.restartFrom(0.34, 0.0);
+        } else {
+            launcherScroll_ = std::clamp(launcherScroll_ + step, 0, launcherMaxScroll_);
+        }
+        launcherPokeScrollbar();
         return true;
     }
     if (panelName == "notifications") {
@@ -1837,6 +2334,7 @@ bool PanelManager::onKeyPress(const std::string& panelName, uint32_t keysym, uin
     }
 
     if (panelName != "launcher") return false;
+    if (launcherLaunchPendingCollapse_) return true;
 
     bool ctrl = (modifiers & 4u) != 0;
     auto calc = Calculator::evaluate(launcherQuery_);
@@ -1858,12 +2356,14 @@ bool PanelManager::onKeyPress(const std::string& panelName, uint32_t keysym, uin
         launcherShowHidden_ = false;
         launcherSelected_ = 0;
         launcherScroll_ = 0;
+        launcherScrollPos_.setTarget(0.0);
         syncLauncherFileSearch();
+        triggerLauncherListTransition();
         return true;
     }
     if (ctrl && (keysym == XKB_KEY_p || keysym == XKB_KEY_P) && !launcherShowHidden_) {
         if (launcherSelected_ >= 0 && launcherSelected_ < static_cast<int>(appMatches.size())) {
-            hub.apps.togglePin(appMatches[static_cast<size_t>(launcherSelected_)]->id);
+            launcherTogglePinAnimated(appMatches[static_cast<size_t>(launcherSelected_)]->id);
         }
         return true;
     }
@@ -1872,9 +2372,13 @@ bool PanelManager::onKeyPress(const std::string& panelName, uint32_t keysym, uin
             launcherShowHidden_ = false;
             launcherSelected_ = 0;
             launcherScroll_ = 0;
+            launcherScrollPos_.setTarget(0.0);
             syncLauncherFileSearch();
+            triggerLauncherListTransition();
         } else if (launcherSelected_ >= 0 && launcherSelected_ < static_cast<int>(appMatches.size())) {
+            auto before = launcherCaptureRowOrder();
             hub.apps.hideApp(appMatches[static_cast<size_t>(launcherSelected_)]->id);
+            launcherApplyReorderFlip(before, "");
         }
         return true;
     }
@@ -1885,8 +2389,10 @@ bool PanelManager::onKeyPress(const std::string& panelName, uint32_t keysym, uin
             auto nextCalc = Calculator::evaluate(launcherQuery_);
             launcherSelected_ = nextCalc.valid ? -1 : 0;
             launcherScroll_ = 0;
+            launcherScrollPos_.setTarget(0.0);
             caret_.resetBlink();
             syncLauncherFileSearch();
+            triggerLauncherListTransition();
             return true;
         }
         return false;
@@ -1895,8 +2401,11 @@ bool PanelManager::onKeyPress(const std::string& panelName, uint32_t keysym, uin
         int maxIdx = totalItems - 1;
         if (maxIdx >= 0) {
             launcherSelected_ = std::min(maxIdx, launcherSelected_ + 1);
-            int maxRows = (!launcherShowHidden_ && calc.valid) ? 4 : 6;
-            if (launcherSelected_ >= launcherScroll_ + maxRows) launcherScroll_ = launcherSelected_ - (maxRows - 1);
+            int maxRows = std::max(1, launcherVisibleRows_);
+            if (launcherSelected_ >= launcherScroll_ + maxRows) {
+                launcherScroll_ = launcherSelected_ - (maxRows - 1);
+                launcherPokeScrollbar();
+            }
         }
         return true;
     }
@@ -1905,6 +2414,7 @@ bool PanelManager::onKeyPress(const std::string& panelName, uint32_t keysym, uin
         launcherSelected_ = std::max(minIdx, launcherSelected_ - 1);
         if (launcherSelected_ >= 0 && launcherSelected_ < launcherScroll_) {
             launcherScroll_ = launcherSelected_;
+            launcherPokeScrollbar();
         }
         return true;
     }
@@ -1917,14 +2427,20 @@ bool PanelManager::onKeyPress(const std::string& panelName, uint32_t keysym, uin
         }
         if (launcherShowHidden_) {
             if (launcherSelected_ >= 0 && launcherSelected_ < static_cast<int>(hiddenList.size())) {
+                auto before = launcherCaptureRowOrder();
                 hub.apps.unhideApp(hiddenList[static_cast<size_t>(launcherSelected_)]->id);
-                if (hub.apps.hiddenCount() == 0) launcherShowHidden_ = false;
+                launcherApplyReorderFlip(before, "");
+                if (hub.apps.hiddenCount() == 0) {
+                    launcherShowHidden_ = false;
+                    triggerLauncherListTransition();
+                }
             }
             return true;
         }
         if (launcherSelected_ >= 0 && launcherSelected_ < static_cast<int>(appMatches.size())) {
-            hub.apps.launch(*appMatches[static_cast<size_t>(launcherSelected_)]);
-            if (onRequestCollapse) onRequestCollapse();
+            const auto& app = *appMatches[static_cast<size_t>(launcherSelected_)];
+            hub.apps.launch(app);
+            launcherBeginLaunch("app:" + app.id);
             return true;
         }
         int fileIdx = launcherSelected_ - static_cast<int>(appMatches.size());
@@ -1932,7 +2448,7 @@ bool PanelManager::onKeyPress(const std::string& panelName, uint32_t keysym, uin
             const auto& fi = fileResults[static_cast<size_t>(fileIdx)];
             if (ctrl) hub.fileSearch.openFolder(fi);
             else hub.fileSearch.open(fi.path);
-            if (onRequestCollapse) onRequestCollapse();
+            launcherBeginLaunch("file:" + fi.path);
             return true;
         }
         return true;
@@ -1942,8 +2458,10 @@ bool PanelManager::onKeyPress(const std::string& panelName, uint32_t keysym, uin
         auto nextCalc = Calculator::evaluate(launcherQuery_);
         launcherSelected_ = nextCalc.valid ? -1 : 0;
         launcherScroll_ = 0;
+        launcherScrollPos_.setTarget(0.0);
         caret_.resetBlink();
         syncLauncherFileSearch();
+        triggerLauncherListTransition();
         return true;
     }
     return false;

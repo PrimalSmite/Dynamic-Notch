@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace dn {
@@ -101,7 +102,23 @@ private:
     std::string launcherQuery_;
     int launcherSelected_ = 0;
     int launcherScroll_ = 0;
-    SpringValue launcherScrollPos_{0.0, 0.005};
+    int launcherMaxScroll_ = 0;
+    int launcherVisibleRows_ = 6;
+    SpringValue launcherScrollPos_{0.0, 0.002, 7.4, 0.72};
+    SpringValue launcherRubberBand_{0.0, 0.002, 6.2, 0.56};
+    SpringValue launcherSelIdxPos_{0.0, 0.002, 8.6, 0.80};
+    SpringValue launcherSelAlpha_{1.0, 0.005, 8.5, 0.85};
+    SpringValue launcherCapH_{22.0, 0.1, 8.8, 0.65};
+    ColorTween launcherCapColor_{Theme::text};
+    TweenValue launcherScrollbarAlpha_{0.0};
+    double launcherScrollbarHoldMs_ = 0.0;
+    TweenValue launcherListFade_{1.0};
+    SpringValue launcherListSlideY_{0.0, 0.1, 8.0, 0.78};
+    TweenValue launcherCalcMix_{0.0};
+    bool launcherLastCalcValid_ = false;
+    std::string launcherLastCalcExpr_;
+    std::string launcherLastCalcExtra_;
+    std::string launcherLastCalcFormatted_;
     int launcherHovered_ = -1;
     bool launcherFilesOnly_ = false;
     bool launcherShowHidden_ = false;
@@ -112,6 +129,7 @@ private:
     Rect launcherHiddenBtn_;
     struct LauncherRowHit {
         int kind = 0; // 0=app, 1=file, 2=hiddenApp
+        std::string key;
         std::string idOrPath;
         std::string dirPath;
         bool isDir = false;
@@ -121,9 +139,28 @@ private:
         Rect hideOrUnhideRect;
         Rect deleteRect;
     };
+    struct LauncherRowAnim {
+        SpringValue offsetY{0.0, 0.15, 6.8, 0.68};      // FLIP vertical reorder offset (px)
+        SpringValue pinScale{1.0, 0.002, 9.5, 0.44};    // lively bounce on pin/unpin
+        SpringValue pinMix{0.0, 0.002, 8.0, 0.78};      // 0 = unpinned, 1 = pinned tint
+        SpringValue actionAlpha{0.0, 0.005, 8.5, 0.82}; // fade/slide for pin/hide/delete
+        SpringValue rowScale{1.0, 0.001, 10.5, 0.60};   // press/launch scale
+        TweenValue flashAlpha{0.0};                     // subtle launch/pin flash
+        Color flashColor{1.0f, 1.0f, 1.0f, 1.0f};
+        int lastIdx = -1;
+        bool lastPinned = false;
+        bool initialized = false;
+        bool seenThisFrame = false;
+    };
+    std::unordered_map<std::string, LauncherRowAnim> launcherRowAnims_;
     std::vector<LauncherRowHit> launcherRowHits_;
     int launcherHoverActionIdx_ = -1; // row index
     int launcherHoverActionBtn_ = 0;  // 0=none, 1=pin/folder, 2=hide/unhide, 3=delete
+    std::string launcherPressedKey_;
+    int launcherPressedBtn_ = -1;     // 0=row, 1=pin/folder, 2=hide/unhide, 3=delete
+    std::string launcherLaunchKey_;
+    double launcherLaunchDelayMs_ = 0.0;
+    bool launcherLaunchPendingCollapse_ = false;
     bool launcherDragHovering_ = false;
     std::string launcherDeleteArmId_;
     double launcherDeleteArmTimerMs_ = 0.0;
@@ -132,6 +169,13 @@ private:
     std::string calcJustCopied_;
     double calcCopiedTimerMs_ = 0.0;
     void syncLauncherFileSearch();
+    void triggerLauncherListTransition();
+    void launcherTogglePinAnimated(const std::string& appId);
+    void launcherBeginLaunch(const std::string& rowKey);
+    void launcherPokeScrollbar();
+    std::vector<std::pair<std::string, int>> launcherCaptureRowOrder() const;
+    void launcherApplyReorderFlip(const std::vector<std::pair<std::string, int>>& beforeOrder,
+                                  const std::string& toggledAppId);
 
     // ── Notifications state (NotificationsPanel.qml) ──
     int notifScroll_ = 0;
