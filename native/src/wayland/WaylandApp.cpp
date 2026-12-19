@@ -94,6 +94,7 @@ static const wl_data_device_listener kDataDeviceListener = {
 WaylandApp::WaylandApp() = default;
 
 WaylandApp::~WaylandApp() {
+    stopKeyRepeat();
     cleanup();
 }
 
@@ -1328,6 +1329,7 @@ void WaylandApp::onPointerAxisDiscrete(void*, wl_pointer*, uint32_t, int32_t) {}
 
 void WaylandApp::onKeyboardKeymap(void* data, wl_keyboard* /*kb*/, uint32_t format, int32_t fd, uint32_t size) {
     auto* app = static_cast<WaylandApp*>(data);
+    app->stopKeyRepeat();
     if (format != WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1) {
         close(fd);
         return;
@@ -1355,6 +1357,7 @@ void WaylandApp::onKeyboardEnter(void* data, wl_keyboard* /*kb*/, uint32_t /*ser
 
 void WaylandApp::onKeyboardLeave(void* data, wl_keyboard* /*kb*/, uint32_t /*serial*/, wl_surface* surface) {
     auto* app = static_cast<WaylandApp*>(data);
+    app->stopKeyRepeat();
     if (auto* os = app->findOutputBySurface(surface)) {
         if (os->island.wantsExclusiveKeyboard()) {
             os->island.collapse();
@@ -1365,22 +1368,69 @@ void WaylandApp::onKeyboardLeave(void* data, wl_keyboard* /*kb*/, uint32_t /*ser
     app->keyboardOutput_ = nullptr;
 }
 
-void WaylandApp::onKeyboardKey(void* data, wl_keyboard* /*kb*/, uint32_t /*serial*/, uint32_t /*time*/, uint32_t key, uint32_t state) {
-    auto* app = static_cast<WaylandApp*>(data);
-    if (state != WL_KEYBOARD_KEY_STATE_PRESSED || !app->xkbState_) return;
-
-    OutputSurface* target = app->keyboardOutput_ ? app->keyboardOutput_ : app->targetFocusedOutput();
+void WaylandApp::dispatchKeyboardKey(uint32_t key) {
+    if (!xkbState_) return;
+    OutputSurface* target = keyboardOutput_ ? keyboardOutput_ : targetFocusedOutput();
     if (!target) return;
 
     uint32_t keycode = key + 8;
-    xkb_keysym_t sym = xkb_state_key_get_one_sym(app->xkbState_, keycode);
+    xkb_keysym_t sym = xkb_state_key_get_one_sym(xkbState_, keycode);
     char utf8Buf[16] = {};
-    int len = xkb_state_key_get_utf8(app->xkbState_, keycode, utf8Buf, sizeof(utf8Buf));
+    int len = xkb_state_key_get_utf8(xkbState_, keycode, utf8Buf, sizeof(utf8Buf));
     std::string utf8 = (len > 0) ? std::string(utf8Buf, static_cast<size_t>(len)) : std::string();
 
-    target->island.onKeyPress(static_cast<uint32_t>(sym), app->modifiers_, utf8);
+    target->island.onKeyPress(static_cast<uint32_t>(sym), modifiers_, utf8);
     target->needsRedraw = true;
     target->animating = true;
+}
+
+void WaylandApp::stopKeyRepeat() {
+    if (kbRepeatTimerId_ != 0) {
+        loop_.cancelTimer(kbRepeatTimerId_);
+        kbRepeatTimerId_ = 0;
+    }
+    kbRepeatActive_ = false;
+    kbRepeatKey_ = 0;
+}
+
+void WaylandApp::scheduleKeyRepeat(uint32_t key, bool initial) {
+    if (kbRepeatTimerId_ != 0) {
+        loop_.cancelTimer(kbRepeatTimerId_);
+        kbRepeatTimerId_ = 0;
+    }
+    if (kbRepeatRate_ <= 0 || !xkbKeymap_ || !xkb_keymap_key_repeats(xkbKeymap_, key + 8)) {
+        kbRepeatActive_ = false;
+        return;
+    }
+    kbRepeatKey_ = key;
+    kbRepeatActive_ = true;
+    int delayMs = initial ? std::max(50, kbRepeatDelay_) : std::max(1, 1000 / kbRepeatRate_);
+    kbRepeatTimerId_ = loop_.addTimer(delayMs, false, [this, key]() {
+        kbRepeatTimerId_ = 0;
+        if (!kbRepeatActive_ || kbRepeatKey_ != key) return;
+        dispatchKeyboardKey(key);
+        // Stop if dispatch closed the panel / dropped focus
+        OutputSurface* target = keyboardOutput_ ? keyboardOutput_ : targetFocusedOutput();
+        if (!target || !target->island.wantsExclusiveKeyboard()) {
+            stopKeyRepeat();
+            return;
+        }
+        scheduleKeyRepeat(key, false);
+    });
+}
+
+void WaylandApp::onKeyboardKey(void* data, wl_keyboard* /*kb*/, uint32_t /*serial*/, uint32_t /*time*/, uint32_t key, uint32_t state) {
+    auto* app = static_cast<WaylandApp*>(data);
+    if (state == WL_KEYBOARD_KEY_STATE_RELEASED) {
+        if (app->kbRepeatActive_ && app->kbRepeatKey_ == key) {
+            app->stopKeyRepeat();
+        }
+        return;
+    }
+    if (state != WL_KEYBOARD_KEY_STATE_PRESSED || !app->xkbState_) return;
+
+    app->dispatchKeyboardKey(key);
+    app->scheduleKeyRepeat(key, true);
 }
 
 void WaylandApp::onKeyboardModifiers(void* data, wl_keyboard* /*kb*/, uint32_t /*serial*/, uint32_t modsDepressed,
@@ -1392,7 +1442,14 @@ void WaylandApp::onKeyboardModifiers(void* data, wl_keyboard* /*kb*/, uint32_t /
     app->modifiers_ = modsDepressed;
 }
 
-void WaylandApp::onKeyboardRepeatInfo(void*, wl_keyboard*, int32_t, int32_t) {}
+void WaylandApp::onKeyboardRepeatInfo(void* data, wl_keyboard* /*kb*/, int32_t rate, int32_t delay) {
+    auto* app = static_cast<WaylandApp*>(data);
+    app->kbRepeatRate_ = std::max(0, rate);
+    app->kbRepeatDelay_ = std::max(0, delay);
+    if (app->kbRepeatRate_ == 0) {
+        app->stopKeyRepeat();
+    }
+}
 
 // ── Wayland Drag & Drop (wl_data_device_manager) ──
 

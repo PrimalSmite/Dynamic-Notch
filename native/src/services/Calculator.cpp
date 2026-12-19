@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <iomanip>
+#include <limits>
 #include <sstream>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -16,8 +17,10 @@ namespace dn {
 
 namespace {
 
-constexpr double kPi = 3.14159265358979323846;
-constexpr double kE  = 2.71828182845904523536;
+constexpr double kPi  = 3.14159265358979323846;
+constexpr double kE   = 2.71828182845904523536;
+constexpr double kTau = 6.28318530717958647692;
+constexpr double kPhi = 1.61803398874989484820;
 
 enum class TokKind {
     Num, Ident, Plus, Minus, Star, Slash, Percent, Caret, Bang, LParen, RParen, Deg, Comma, End
@@ -27,10 +30,88 @@ struct Token {
     TokKind kind = TokKind::End;
     double num = 0.0;
     std::string text;
+    bool isConst = false;
+    bool isFunc = false;
+    bool isRadixLit = false;
 };
+
+bool isKnownFunc(const std::string& name) {
+    static const char* const kFuncs[] = {
+        "sin", "cos", "tan", "tg", "cot", "ctg", "sec", "csc",
+        "asin", "acos", "atan", "atg", "atan2",
+        "sinh", "cosh", "tanh",
+        "sqrt", "cbrt", "root",
+        "ln", "lg", "log", "log10", "log2", "exp",
+        "abs", "floor", "ceil", "round", "trunc", "sign",
+        "deg", "rad", "fact",
+        "pow", "min", "max", "gcd", "lcm", "ncr", "comb"
+    };
+    for (const char* f : kFuncs) {
+        if (name == f) return true;
+    }
+    return false;
+}
+
+bool isKnownConst(const std::string& name, double& outVal) {
+    if (name == "pi")  { outVal = kPi;  return true; }
+    if (name == "e")   { outVal = kE;   return true; }
+    if (name == "tau") { outVal = kTau; return true; }
+    if (name == "phi") { outVal = kPhi; return true; }
+    return false;
+}
+
+double calcFact(double x) {
+    if (x < 0.0 || x > 170.0 || !std::isfinite(x) || std::fabs(x - std::round(x)) > 1e-9) {
+        return std::nan("");
+    }
+    const int n = static_cast<int>(std::round(x));
+    double acc = 1.0;
+    for (int k = 2; k <= n; ++k) acc *= k;
+    return acc;
+}
+
+double calcGcd(double a, double b) {
+    if (!std::isfinite(a) || !std::isfinite(b)) return std::nan("");
+    long long ia = std::llabs(static_cast<long long>(std::llround(a)));
+    long long ib = std::llabs(static_cast<long long>(std::llround(b)));
+    while (ib != 0) {
+        long long t = ib;
+        ib = ia % ib;
+        ia = t;
+    }
+    return static_cast<double>(ia);
+}
+
+double calcLcm(double a, double b) {
+    if (!std::isfinite(a) || !std::isfinite(b)) return std::nan("");
+    if (a == 0.0 || b == 0.0) return 0.0;
+    double g = calcGcd(a, b);
+    if (!std::isfinite(g) || g == 0.0) return 0.0;
+    return std::fabs((std::round(a) / g) * std::round(b));
+}
+
+double calcNcr(double nD, double rD) {
+    if (!std::isfinite(nD) || !std::isfinite(rD)) return std::nan("");
+    long long n = std::llround(nD);
+    long long r = std::llround(rD);
+    if (r < 0 || r > n) return 0.0;
+    if (r == 0 || r == n) return 1.0;
+    r = std::min(r, n - r);
+    if (r > 10000) return std::numeric_limits<double>::infinity();
+    double res = 1.0;
+    for (long long i = 1; i <= r; ++i) {
+        res = res * static_cast<double>(n - r + i) / static_cast<double>(i);
+        if (!std::isfinite(res)) return res;
+    }
+    return std::round(res);
+}
 
 bool tokenize(const std::string& s, std::vector<Token>& out) {
     out.clear();
+    std::vector<Token> raw;
+    std::vector<bool> parenStack; // true when inside a function call argument list
+    auto inFuncArgs = [&parenStack]() { return !parenStack.empty() && parenStack.back(); };
+
     size_t i = 0;
     const size_t n = s.size();
     while (i < n) {
@@ -41,66 +122,103 @@ bool tokenize(const std::string& s, std::vector<Token>& out) {
         }
         // UTF-8 degree sign ° (0xC2 0xB0)
         if (c == 0xC2 && i + 1 < n && static_cast<unsigned char>(s[i + 1]) == 0xB0) {
-            out.push_back({TokKind::Deg, 0.0, "°"});
+            raw.push_back({TokKind::Deg, 0.0, "°"});
             i += 2;
             continue;
         }
         // UTF-8 π (0xCF 0x80)
         if (c == 0xCF && i + 1 < n && static_cast<unsigned char>(s[i + 1]) == 0x80) {
-            out.push_back({TokKind::Ident, 0.0, "pi"});
+            raw.push_back({TokKind::Num, kPi, "pi", true, false, false});
             i += 2;
             continue;
         }
-        // UTF-8 × (0xC3 0x97) and ÷ (0xC3 0xB7) and − (0xE2 0x88 0x92)
+        // UTF-8 τ (0xCF 0x84)
+        if (c == 0xCF && i + 1 < n && static_cast<unsigned char>(s[i + 1]) == 0x84) {
+            raw.push_back({TokKind::Num, kTau, "tau", true, false, false});
+            i += 2;
+            continue;
+        }
+        // UTF-8 √ (0xE2 0x88 0x9A)
+        if (c == 0xE2 && i + 2 < n && static_cast<unsigned char>(s[i + 1]) == 0x88 &&
+            static_cast<unsigned char>(s[i + 2]) == 0x9A) {
+            raw.push_back({TokKind::Ident, 0.0, "sqrt", false, true, false});
+            i += 3;
+            continue;
+        }
+        // UTF-8 × (0xC3 0x97), ÷ (0xC3 0xB7), − (0xE2 0x88 0x92), – (0xE2 0x80 0x93)
         if (c == 0xC3 && i + 1 < n && static_cast<unsigned char>(s[i + 1]) == 0x97) {
-            out.push_back({TokKind::Star, 0.0, "*"});
+            raw.push_back({TokKind::Star, 0.0, "*"});
             i += 2;
             continue;
         }
         if (c == 0xC3 && i + 1 < n && static_cast<unsigned char>(s[i + 1]) == 0xB7) {
-            out.push_back({TokKind::Slash, 0.0, "/"});
+            raw.push_back({TokKind::Slash, 0.0, "/"});
             i += 2;
             continue;
         }
         if (c == 0xE2 && i + 2 < n && static_cast<unsigned char>(s[i + 1]) == 0x88 &&
             static_cast<unsigned char>(s[i + 2]) == 0x92) {
-            out.push_back({TokKind::Minus, 0.0, "-"});
+            raw.push_back({TokKind::Minus, 0.0, "-"});
+            i += 3;
+            continue;
+        }
+        if (c == 0xE2 && i + 2 < n && static_cast<unsigned char>(s[i + 1]) == 0x80 &&
+            static_cast<unsigned char>(s[i + 2]) == 0x93) {
+            raw.push_back({TokKind::Minus, 0.0, "-"});
             i += 3;
             continue;
         }
 
-        if (std::isdigit(c) || c == '.') {
+        const bool allowDecimalComma = !inFuncArgs();
+        const bool startsDecimalComma = allowDecimalComma && c == ',' && i + 1 < n &&
+                                        std::isdigit(static_cast<unsigned char>(s[i + 1]));
+        if (std::isdigit(c) || c == '.' || startsDecimalComma) {
             size_t start = i;
             if (c == '0' && i + 1 < n && (s[i + 1] == 'x' || s[i + 1] == 'X')) {
                 i += 2;
                 while (i < n && std::isxdigit(static_cast<unsigned char>(s[i]))) ++i;
                 if (i == start + 2) return false;
                 double v = static_cast<double>(std::strtoull(s.substr(start + 2, i - start - 2).c_str(), nullptr, 16));
-                out.push_back({TokKind::Num, v, s.substr(start, i - start)});
+                raw.push_back({TokKind::Num, v, s.substr(start, i - start), false, false, true});
+                continue;
+            }
+            if (c == '0' && i + 1 < n && (s[i + 1] == 'b' || s[i + 1] == 'B')) {
+                i += 2;
+                while (i < n && (s[i] == '0' || s[i] == '1')) ++i;
+                if (i == start + 2) return false;
+                double v = static_cast<double>(std::strtoull(s.substr(start + 2, i - start - 2).c_str(), nullptr, 2));
+                raw.push_back({TokKind::Num, v, s.substr(start, i - start), false, false, true});
                 continue;
             }
             bool dot = false;
-            while (i < n && (std::isdigit(static_cast<unsigned char>(s[i])) || s[i] == '.')) {
-                if (s[i] == '.') {
-                    if (dot) return false;
+            std::string numStr;
+            while (i < n) {
+                char ch = s[i];
+                if (std::isdigit(static_cast<unsigned char>(ch))) {
+                    numStr.push_back(ch);
+                    ++i;
+                } else if (!dot && (ch == '.' || (allowDecimalComma && ch == ',' && i + 1 < n &&
+                                                  std::isdigit(static_cast<unsigned char>(s[i + 1]))))) {
                     dot = true;
+                    numStr.push_back('.');
+                    ++i;
+                } else {
+                    break;
                 }
-                ++i;
             }
+            if (numStr == "." || numStr.empty()) return false;
             if (i < n && (s[i] == 'e' || s[i] == 'E') && i + 1 < n &&
-                (std::isdigit(static_cast<unsigned char>(s[i + 1])) || s[i + 1] == '+' || s[i + 1] == '-')) {
-                ++i;
-                if (i < n && (s[i] == '+' || s[i] == '-')) ++i;
-                size_t expStart = i;
-                while (i < n && std::isdigit(static_cast<unsigned char>(s[i]))) ++i;
-                if (i == expStart) return false;
+                (std::isdigit(static_cast<unsigned char>(s[i + 1])) ||
+                 ((s[i + 1] == '+' || s[i + 1] == '-') && i + 2 < n &&
+                  std::isdigit(static_cast<unsigned char>(s[i + 2]))))) {
+                numStr.push_back(s[i++]);
+                if (s[i] == '+' || s[i] == '-') numStr.push_back(s[i++]);
+                while (i < n && std::isdigit(static_cast<unsigned char>(s[i]))) numStr.push_back(s[i++]);
             }
-            std::string numStr = s.substr(start, i - start);
-            if (numStr == ".") return false;
             char* end = nullptr;
             double v = std::strtod(numStr.c_str(), &end);
             if (!end || end != numStr.c_str() + numStr.size()) return false;
-            out.push_back({TokKind::Num, v, numStr});
+            raw.push_back({TokKind::Num, v, numStr});
             continue;
         }
 
@@ -110,31 +228,71 @@ bool tokenize(const std::string& s, std::vector<Token>& out) {
             std::string id = s.substr(start, i - start);
             std::transform(id.begin(), id.end(), id.begin(),
                            [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
-            out.push_back({TokKind::Ident, 0.0, id});
+            size_t look = i;
+            while (look < n && std::isspace(static_cast<unsigned char>(s[look]))) ++look;
+            bool followedByLParen = (look < n && s[look] == '(');
+
+            double constVal = 0.0;
+            if (id == "mod") {
+                raw.push_back({TokKind::Percent, 0.0, "%"});
+            } else if (id == "deg" && !followedByLParen) {
+                raw.push_back({TokKind::Deg, 0.0, "°"});
+            } else if (isKnownConst(id, constVal)) {
+                raw.push_back({TokKind::Num, constVal, id, true, false, false});
+            } else if (isKnownFunc(id)) {
+                raw.push_back({TokKind::Ident, 0.0, id, false, true, false});
+            } else {
+                return false;
+            }
             continue;
         }
 
         switch (c) {
-            case '+': out.push_back({TokKind::Plus, 0, "+"}); break;
-            case '-': out.push_back({TokKind::Minus, 0, "-"}); break;
+            case '+': raw.push_back({TokKind::Plus, 0, "+"}); break;
+            case '-': raw.push_back({TokKind::Minus, 0, "-"}); break;
             case '*':
                 if (i + 1 < n && s[i + 1] == '*') {
-                    out.push_back({TokKind::Caret, 0, "^"});
+                    raw.push_back({TokKind::Caret, 0, "^"});
                     ++i;
                 } else {
-                    out.push_back({TokKind::Star, 0, "*"});
+                    raw.push_back({TokKind::Star, 0, "*"});
                 }
                 break;
-            case '/': out.push_back({TokKind::Slash, 0, "/"}); break;
-            case '%': out.push_back({TokKind::Percent, 0, "%"}); break;
-            case '^': out.push_back({TokKind::Caret, 0, "^"}); break;
-            case '!': out.push_back({TokKind::Bang, 0, "!"}); break;
-            case '(': out.push_back({TokKind::LParen, 0, "("}); break;
-            case ')': out.push_back({TokKind::RParen, 0, ")"}); break;
-            case ',': out.push_back({TokKind::Comma, 0, ","}); break;
+            case '/':
+            case ':': raw.push_back({TokKind::Slash, 0, "/"}); break;
+            case '%': raw.push_back({TokKind::Percent, 0, "%"}); break;
+            case '^': raw.push_back({TokKind::Caret, 0, "^"}); break;
+            case '!': raw.push_back({TokKind::Bang, 0, "!"}); break;
+            case '(': {
+                bool isCall = (!raw.empty() && raw.back().isFunc);
+                parenStack.push_back(isCall);
+                raw.push_back({TokKind::LParen, 0, "("});
+                break;
+            }
+            case ')':
+                if (!parenStack.empty()) parenStack.pop_back();
+                raw.push_back({TokKind::RParen, 0, ")"});
+                break;
+            case ',':
+            case ';': raw.push_back({TokKind::Comma, 0, ","}); break;
             default: return false;
         }
         ++i;
+    }
+
+    // Implicit multiplication: 2pi, 2(3+4), (1+2)(3+4), 2sin(30°), 90° cos(0)
+    out.reserve(raw.size() + 4);
+    for (const auto& cur : raw) {
+        if (!out.empty()) {
+            const auto& prev = out.back();
+            bool prevIsVal = (prev.kind == TokKind::Num || prev.kind == TokKind::RParen ||
+                              prev.kind == TokKind::Bang || prev.kind == TokKind::Deg);
+            bool curStartsVal = (cur.kind == TokKind::Num || cur.kind == TokKind::LParen || cur.isFunc);
+            if (prevIsVal && curStartsVal) {
+                out.push_back({TokKind::Star, 0.0, "*"});
+            }
+        }
+        out.push_back(cur);
     }
     out.push_back({TokKind::End, 0, ""});
     return true;
@@ -150,19 +308,26 @@ public:
     }
 
 private:
+    static constexpr int kMaxDepth = 128;
+
     const Token& cur() const { return toks_[pos_]; }
     void adv() { if (pos_ + 1 < toks_.size()) ++pos_; }
 
     bool parseAdd(double& out) {
-        if (!parseMul(out)) return false;
-        while (cur().kind == TokKind::Plus || cur().kind == TokKind::Minus) {
-            TokKind op = cur().kind;
-            adv();
-            double rhs = 0.0;
-            if (!parseMul(rhs)) return false;
-            out = (op == TokKind::Plus) ? (out + rhs) : (out - rhs);
+        if (++depth_ > kMaxDepth) { --depth_; return false; }
+        bool ok = false;
+        if (parseMul(out)) {
+            ok = true;
+            while (cur().kind == TokKind::Plus || cur().kind == TokKind::Minus) {
+                TokKind op = cur().kind;
+                adv();
+                double rhs = 0.0;
+                if (!parseMul(rhs)) { ok = false; break; }
+                out = (op == TokKind::Plus) ? (out + rhs) : (out - rhs);
+            }
         }
-        return true;
+        --depth_;
+        return ok;
     }
 
     bool parseMul(double& out) {
@@ -190,8 +355,11 @@ private:
             return parseUnary(out);
         }
         if (cur().kind == TokKind::Minus) {
+            if (++depth_ > kMaxDepth) { --depth_; return false; }
             adv();
-            if (!parseUnary(out)) return false;
+            bool ok = parseUnary(out);
+            --depth_;
+            if (!ok) return false;
             out = -out;
             return true;
         }
@@ -217,10 +385,8 @@ private:
                 out = out * kPi / 180.0;
             } else {
                 adv();
-                if (out < 0.0 || out > 170.0 || std::floor(out) != out) return false;
-                double acc = 1.0;
-                for (int k = 2; k <= static_cast<int>(out); ++k) acc *= k;
-                out = acc;
+                out = calcFact(out);
+                if (!std::isfinite(out)) return false;
             }
         }
         return true;
@@ -235,60 +401,141 @@ private:
         if (cur().kind == TokKind::LParen) {
             adv();
             if (!parseAdd(out)) return false;
-            if (cur().kind != TokKind::RParen) return false;
-            adv();
+            // Allow live calculation before closing parenthesis is typed
+            if (cur().kind == TokKind::RParen) adv();
             return true;
         }
-        if (cur().kind == TokKind::Ident) {
+        if (cur().kind == TokKind::Ident && cur().isFunc) {
             std::string name = cur().text;
             adv();
-            if (name == "pi") { out = kPi; return true; }
-            if (name == "e") { out = kE; return true; }
-            if (cur().kind != TokKind::LParen) return false;
-            adv();
-            double arg = 0.0;
-            if (!parseAdd(arg)) return false;
-            double arg2 = 0.0;
-            bool hasArg2 = false;
-            if (cur().kind == TokKind::Comma) {
+            std::vector<double> args;
+            if (cur().kind == TokKind::LParen) {
                 adv();
-                if (!parseAdd(arg2)) return false;
-                hasArg2 = true;
-            }
-            if (cur().kind != TokKind::RParen) return false;
-            adv();
-
-            if (!hasArg2) {
-                if (name == "sin") { out = std::sin(arg); return true; }
-                if (name == "cos") { out = std::cos(arg); return true; }
-                if (name == "tan") { out = std::tan(arg); return true; }
-                if (name == "asin") { out = std::asin(arg); return true; }
-                if (name == "acos") { out = std::acos(arg); return true; }
-                if (name == "atan") { out = std::atan(arg); return true; }
-                if (name == "sqrt") { if (arg < 0) return false; out = std::sqrt(arg); return true; }
-                if (name == "cbrt") { out = std::cbrt(arg); return true; }
-                if (name == "abs") { out = std::fabs(arg); return true; }
-                if (name == "ln") { if (arg <= 0) return false; out = std::log(arg); return true; }
-                if (name == "log" || name == "log10") { if (arg <= 0) return false; out = std::log10(arg); return true; }
-                if (name == "log2") { if (arg <= 0) return false; out = std::log2(arg); return true; }
-                if (name == "exp") { out = std::exp(arg); return true; }
-                if (name == "floor") { out = std::floor(arg); return true; }
-                if (name == "ceil") { out = std::ceil(arg); return true; }
-                if (name == "round") { out = std::round(arg); return true; }
-                if (name == "deg") { out = arg * 180.0 / kPi; return true; }
-                if (name == "rad") { out = arg * kPi / 180.0; return true; }
+                if (cur().kind != TokKind::RParen && cur().kind != TokKind::End) {
+                    double a = 0.0;
+                    if (!parseAdd(a)) return false;
+                    args.push_back(a);
+                    while (cur().kind == TokKind::Comma) {
+                        adv();
+                        double next = 0.0;
+                        if (!parseAdd(next)) return false;
+                        args.push_back(next);
+                    }
+                }
+                // Allow live calculation before closing parenthesis is typed
+                if (cur().kind == TokKind::RParen) adv();
             } else {
-                if (name == "pow") { out = std::pow(arg, arg2); return true; }
-                if (name == "min") { out = std::min(arg, arg2); return true; }
-                if (name == "max") { out = std::max(arg, arg2); return true; }
+                // Support parenthesis-less notation: `sin 30°`, `cos pi`, `sqrt 16`, `sin -30°`
+                double a = 0.0;
+                if (!parseUnary(a)) return false;
+                args.push_back(a);
             }
-            return false;
+            if (!applyFunc(name, args, out)) return false;
+            return std::isfinite(out);
         }
+        return false;
+    }
+
+    static bool applyFunc(const std::string& fn, const std::vector<double>& args, double& out) {
+        if (args.empty()) return false;
+        const double a = args[0];
+        const bool hasB = args.size() > 1;
+        const double b = hasB ? args[1] : 0.0;
+
+        if (fn == "sin") { out = std::sin(a); return true; }
+        if (fn == "cos") { out = std::cos(a); return true; }
+        if (fn == "tan" || fn == "tg") {
+            if (std::fabs(std::cos(a)) < 1e-12) return false;
+            out = std::tan(a);
+            return true;
+        }
+        if (fn == "cot" || fn == "ctg") {
+            if (std::fabs(std::sin(a)) < 1e-12) return false;
+            out = std::cos(a) / std::sin(a);
+            return true;
+        }
+        if (fn == "sec") {
+            double c = std::cos(a);
+            if (std::fabs(c) < 1e-12) return false;
+            out = 1.0 / c;
+            return true;
+        }
+        if (fn == "csc") {
+            double s = std::sin(a);
+            if (std::fabs(s) < 1e-12) return false;
+            out = 1.0 / s;
+            return true;
+        }
+        if (fn == "asin") { if (a < -1.0 || a > 1.0) return false; out = std::asin(a); return true; }
+        if (fn == "acos") { if (a < -1.0 || a > 1.0) return false; out = std::acos(a); return true; }
+        if (fn == "atan" || fn == "atg") { out = std::atan(a); return true; }
+        if (fn == "atan2") { if (!hasB) return false; out = std::atan2(a, b); return true; }
+        if (fn == "sinh") { out = std::sinh(a); return true; }
+        if (fn == "cosh") { out = std::cosh(a); return true; }
+        if (fn == "tanh") { out = std::tanh(a); return true; }
+        if (fn == "sqrt") { if (a < 0.0) return false; out = std::sqrt(a); return true; }
+        if (fn == "cbrt") { out = std::cbrt(a); return true; }
+        if (fn == "root") {
+            if (!hasB) { if (a < 0.0) return false; out = std::sqrt(a); return true; }
+            if (a == 0.0) return false;
+            out = std::pow(b, 1.0 / a);
+            return true;
+        }
+        if (fn == "ln") { if (a <= 0.0) return false; out = std::log(a); return true; }
+        if (fn == "lg" || fn == "log10") { if (a <= 0.0) return false; out = std::log10(a); return true; }
+        if (fn == "log2") { if (a <= 0.0) return false; out = std::log2(a); return true; }
+        if (fn == "log") {
+            if (hasB) {
+                if (a <= 0.0 || a == 1.0 || b <= 0.0) return false;
+                out = std::log(b) / std::log(a);
+                return true;
+            }
+            if (a <= 0.0) return false;
+            out = std::log(a);
+            return true;
+        }
+        if (fn == "exp") { out = std::exp(a); return true; }
+        if (fn == "abs") { out = std::fabs(a); return true; }
+        if (fn == "floor") { out = std::floor(a); return true; }
+        if (fn == "ceil") { out = std::ceil(a); return true; }
+        if (fn == "round") {
+            if (hasB) {
+                if (!std::isfinite(b)) return false;
+                int dec = std::clamp(static_cast<int>(std::llround(b)), 0, 12);
+                double p = std::pow(10.0, dec);
+                out = std::round(a * p) / p;
+                return true;
+            }
+            out = std::round(a);
+            return true;
+        }
+        if (fn == "trunc") { out = std::trunc(a); return true; }
+        if (fn == "sign") { out = (a > 0.0) ? 1.0 : ((a < 0.0) ? -1.0 : 0.0); return true; }
+        if (fn == "deg") { out = a * 180.0 / kPi; return true; }
+        if (fn == "rad") { out = a * kPi / 180.0; return true; }
+        if (fn == "fact") { out = calcFact(a); return true; }
+        if (fn == "pow") { if (!hasB) return false; out = std::pow(a, b); return true; }
+        if (fn == "min") {
+            double m = args[0];
+            for (size_t k = 1; k < args.size(); ++k) m = std::min(m, args[k]);
+            out = m;
+            return true;
+        }
+        if (fn == "max") {
+            double m = args[0];
+            for (size_t k = 1; k < args.size(); ++k) m = std::max(m, args[k]);
+            out = m;
+            return true;
+        }
+        if (fn == "gcd") { out = hasB ? calcGcd(a, b) : a; return true; }
+        if (fn == "lcm") { out = hasB ? calcLcm(a, b) : a; return true; }
+        if (fn == "ncr" || fn == "comb") { if (!hasB) return false; out = calcNcr(a, b); return true; }
         return false;
     }
 
     const std::vector<Token>& toks_;
     size_t pos_ = 0;
+    int depth_ = 0;
 };
 
 std::string formatNumber(double v) {
@@ -318,22 +565,30 @@ CalcResult Calculator::evaluate(const std::string& input) {
     while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) s.pop_back();
     if (s.empty()) return res;
 
-    // Require at least one operator, function paren, or hex prefix so plain numbers/words don't trigger calc card
+    bool explicitEq = (!s.empty() && s.front() == '=');
+    if (explicitEq) {
+        s.erase(s.begin());
+        while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front()))) s.erase(s.begin());
+    }
+    if (!s.empty() && s.back() == '=') {
+        s.pop_back();
+        while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) s.pop_back();
+    }
+    if (s.empty()) return res;
+
     std::vector<Token> toks;
     if (!tokenize(s, toks)) return res;
 
-    bool hasOpOrFn = false;
-    for (const auto& t : toks) {
-        if (t.kind == TokKind::Plus || t.kind == TokKind::Minus || t.kind == TokKind::Star ||
-            t.kind == TokKind::Slash || t.kind == TokKind::Percent || t.kind == TokKind::Caret ||
-            t.kind == TokKind::Bang || t.kind == TokKind::LParen || t.kind == TokKind::Deg) {
-            hasOpOrFn = true;
-            break;
-        }
-        if (t.kind == TokKind::Num && t.text.size() > 2 && t.text[0] == '0' &&
-            (t.text[1] == 'x' || t.text[1] == 'X')) {
-            hasOpOrFn = true;
-            break;
+    bool hasOpOrFn = explicitEq;
+    if (!hasOpOrFn) {
+        for (const auto& t : toks) {
+            if (t.kind == TokKind::Plus || t.kind == TokKind::Minus || t.kind == TokKind::Star ||
+                t.kind == TokKind::Slash || t.kind == TokKind::Percent || t.kind == TokKind::Caret ||
+                t.kind == TokKind::Bang || t.kind == TokKind::LParen || t.kind == TokKind::Deg ||
+                t.isFunc || t.isRadixLit || (t.isConst && t.text != "e")) {
+                hasOpOrFn = true;
+                break;
+            }
         }
     }
     if (!hasOpOrFn) return res;
@@ -371,10 +626,28 @@ bool Calculator::runSelfTest() {
         {"2^10", "1024"},
         {"5!", "120"},
         {"sqrt(144)", "12"},
+        {"sqrt 16", "4"},
         {"sin(30°)", "0.5"},
+        {"sin 30°", "0.5"},
+        {"sin(30°", "0.5"},
+        {"cos(60°)", "0.5"},
+        {"tan(45°)", "1"},
+        {"tg(45°)", "1"},
+        {"cot(45°)", "1"},
+        {"ctg(45°)", "1"},
+        {"sin(45 deg)*sqrt(2)", "1"},
+        {"2sin(30°)", "1"},
+        {"sin(pi)", "0"},
+        {"cos(0)", "1"},
+        {"sinh(0)", "0"},
+        {"cosh(0)", "1"},
+        {"=tan(0)", "0"},
+        {"1,5+2,5", "4"},
         {"log2(1024)", "10"},
+        {"log(2, 1024)", "10"},
         {"ln(e^3)", "3"},
         {"0xFF", "255"},
+        {"0b1010", "10"},
     };
     for (const auto& c : cases) {
         auto r = evaluate(c.expr);
@@ -384,9 +657,8 @@ bool Calculator::runSelfTest() {
             return false;
         }
     }
-    // Plain word should not be valid
-    if (evaluate("firefox").valid) {
-        std::fprintf(stderr, "Calculator self-test FAILED: plain word 'firefox' evaluated as math\n");
+    if (evaluate("firefox").valid || evaluate("e").valid || evaluate("tan(90°)").valid || evaluate("cot(0)").valid) {
+        std::fprintf(stderr, "Calculator self-test FAILED: invalid expression evaluated as math\n");
         return false;
     }
     return true;

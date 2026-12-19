@@ -118,6 +118,9 @@ private:
     OutputSurface* findOutputBySurface(wl_surface* surf);
     OutputSurface* findOutputByBackdrop(wl_surface* surf);
     OutputSurface* targetFocusedOutput();
+    void dispatchKeyboardKey(uint32_t key);
+    void scheduleKeyRepeat(uint32_t key, bool initial);
+    void stopKeyRepeat();
 
 public:
     // ── Wayland Static Listeners ──
@@ -217,6 +220,11 @@ public:
     xkb_keymap* xkbKeymap_ = nullptr;
     xkb_state* xkbState_ = nullptr;
     uint32_t modifiers_ = 0;
+    int32_t kbRepeatRate_ = 25;
+    int32_t kbRepeatDelay_ = 400;
+    uint64_t kbRepeatTimerId_ = 0;
+    uint32_t kbRepeatKey_ = 0;
+    bool kbRepeatActive_ = false;
 
     // ── Shared EGL Context ──
     EGLDisplay eglDisplay_ = EGL_NO_DISPLAY;

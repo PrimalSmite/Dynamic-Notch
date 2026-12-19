@@ -168,6 +168,19 @@ void PanelManager::launcherTogglePinAnimated(const std::string& appId) {
     launcherApplyReorderFlip(beforeOrder, appId);
 }
 
+void PanelManager::launcherTriggerCalcCopy(const std::string& formatted) {
+    const auto& T = Theme::instance();
+    Calculator::copyToClipboard(formatted);
+    calcJustCopied_ = formatted;
+    calcCopiedTimerMs_ = 1600.0;
+    if (!T.reducedMotion) {
+        calcCopyBtnScale_.restartFrom(0.88, 1.0);
+        calcCardScale_.restartFrom(0.982, 1.0);
+        calcCheckScale_.restartFrom(0.50, 1.0);
+        calcCopyFlash_.restart(0.30, 0.0, 280.0, EasingType::OutCubic);
+    }
+}
+
 void PanelManager::launcherBeginLaunch(const std::string& rowKey) {
     const auto& T = Theme::instance();
     launcherLaunchKey_ = rowKey;
@@ -212,6 +225,21 @@ void PanelManager::onPanelOpened(const std::string& panelName) {
         launcherLastCalcExpr_.clear();
         launcherLastCalcExtra_.clear();
         launcherLastCalcFormatted_.clear();
+        calcCardHit_ = Rect{};
+        calcCopyBtnHit_ = Rect{};
+        calcCopyBtnHovered_ = false;
+        calcCopyBtnPressed_ = false;
+        calcCardPressed_ = false;
+        calcCardScale_.snap(1.0);
+        calcCopyBtnScale_.snap(1.0);
+        calcCheckScale_.snap(1.0);
+        calcCapH_.snap(Theme::instance().pxf(34));
+        calcCopyFlash_.snap(0.0);
+        calcCardBg_.snap(Color::rgba(1, 1, 1, 0.06f));
+        calcCardBd_.snap(Color::rgba(1, 1, 1, 0.10f));
+        calcCapCol_.snap(Theme::orange);
+        calcCopyBg_.snap(Color::rgba(1, 1, 1, 0.09f));
+        calcCopyFg_.snap(Theme::text);
         launcherHovered_ = -1;
         launcherFilesOnly_ = false;
         launcherShowHidden_ = false;
@@ -262,6 +290,8 @@ void PanelManager::onPanelClosed(const std::string& panelName) {
     if (panelName == "launcher") {
         launcherPressedKey_.clear();
         launcherPressedBtn_ = -1;
+        calcCopyBtnPressed_ = false;
+        calcCardPressed_ = false;
         launcherLaunchPendingCollapse_ = false;
         launcherLaunchDelayMs_ = 0.0;
         ServiceHub::instance().fileSearch.clear();
@@ -279,6 +309,8 @@ bool PanelManager::isGeometryAnimating(const std::string& panelName) const {
         if (launcherScrollPos_.isRunning() || launcherRubberBand_.isRunning() ||
             launcherSelIdxPos_.isRunning() || launcherCapH_.isRunning() ||
             launcherListSlideY_.isRunning() || launcherCalcMix_.isRunning() ||
+            calcCardScale_.isRunning() || calcCopyBtnScale_.isRunning() ||
+            calcCheckScale_.isRunning() || calcCapH_.isRunning() ||
             launcherLaunchPendingCollapse_) {
             return true;
         }
@@ -334,7 +366,7 @@ void PanelManager::getPanelDimensions(const std::string& panelName, float& outIm
         }
         int maxRows = calc.valid ? 4 : 6;
         int rows = std::min<int>(maxRows, itemCount);
-        float listH = std::max(T.pxf(52), rows * T.pxf(52));
+        float listH = (calc.valid && itemCount == 0) ? 0.0f : std::max(T.pxf(52), rows * T.pxf(52));
         float calcH = calc.valid ? T.pxf(82) : 0.0f;
         float hintH = T.pxf(22);
         outImplicitH = std::min(T.pxf(456), T.pxf(52) + calcH + listH + hintH);
@@ -416,6 +448,18 @@ bool PanelManager::update(const std::string& panelName, double dtMs) {
         anim |= launcherListFade_.update(dtMs);
         anim |= launcherListSlideY_.update(dtMs);
         anim |= launcherCalcMix_.update(dtMs);
+        calcCardScale_.setTarget(calcCardPressed_ ? 0.985 : 1.0);
+        calcCopyBtnScale_.setTarget(calcCopyBtnPressed_ ? 0.91 : (calcCopyBtnHovered_ ? 1.05 : 1.0));
+        anim |= calcCardScale_.update(dtMs);
+        anim |= calcCopyBtnScale_.update(dtMs);
+        anim |= calcCheckScale_.update(dtMs);
+        anim |= calcCapH_.update(dtMs);
+        anim |= calcCopyFlash_.update(dtMs);
+        anim |= calcCardBg_.update(dtMs);
+        anim |= calcCardBd_.update(dtMs);
+        anim |= calcCapCol_.update(dtMs);
+        anim |= calcCopyBg_.update(dtMs);
+        anim |= calcCopyFg_.update(dtMs);
 
         if (scrollRunning || launcherRubberBand_.isRunning()) {
             launcherPokeScrollbar();
@@ -681,24 +725,48 @@ void PanelManager::drawLauncher(GlRenderer& gl, TextRenderer& tr, IconCache& ico
                                    calcShown ? EasingType::OutCubic : EasingType::InQuad);
     }
     float calcMix = launcherCalcMix_.valuef();
+    if (!calcShown || calcMix <= 0.01f) {
+        calcCardHit_ = Rect{};
+        calcCopyBtnHit_ = Rect{};
+    }
     if (calcMix > 0.01f && !launcherLastCalcFormatted_.empty()) {
         float cardH = T.pxf(74);
         bool focusedCard = (launcherSelected_ == -1);
         bool justCopied = (!calcJustCopied_.empty() && calcJustCopied_ == launcherLastCalcFormatted_);
-        Color cardBg = justCopied ? Theme::ok.withAlpha(0.22f)
-                     : focusedCard ? Theme::orange.withAlpha(0.14f)
-                     : Color::rgba(1, 1, 1, 0.06f);
-        Color cardBd = justCopied ? Theme::ok.withAlpha(0.65f)
-                     : focusedCard ? Theme::orange.withAlpha(0.45f)
-                     : Color::rgba(1, 1, 1, 0.10f);
-        float cScale = 0.96f + 0.04f * calcMix;
-        float cSlide = (1.0f - calcMix) * -T.pxf(6);
-        gl.pushTransform(0.0f, cSlide, cScale, cScale, w * 0.5f, curY + cardH * 0.5f, calcMix);
-        gl.drawRoundedRect(0, curY, w, cardH, T.pxf(13), cardBg, 1.0f, cardBd);
+        Color targetCardBg = justCopied ? Theme::ok.withAlpha(0.22f)
+                           : focusedCard ? Theme::orange.withAlpha(0.14f)
+                           : Color::rgba(1, 1, 1, 0.06f);
+        Color targetCardBd = justCopied ? Theme::ok.withAlpha(0.65f)
+                           : focusedCard ? Theme::orange.withAlpha(0.45f)
+                           : Color::rgba(1, 1, 1, 0.10f);
+        Color targetCapCol = justCopied ? Theme::ok : Theme::orange;
+        Color targetCopyBg = justCopied ? Theme::green.withAlpha(0.24f)
+                           : (calcCopyBtnHovered_ ? Color::rgba(1, 1, 1, 0.16f) : Color::rgba(1, 1, 1, 0.09f));
+        Color targetCopyFg = justCopied ? Theme::green : Theme::text;
 
-        float capH = focusedCard ? T.pxf(34) : T.pxf(16);
+        calcCardBg_.animateTo(targetCardBg, 160.0, EasingType::OutCubic);
+        calcCardBd_.animateTo(targetCardBd, 160.0, EasingType::OutCubic);
+        calcCapCol_.animateTo(targetCapCol, 140.0, EasingType::OutCubic);
+        calcCapH_.setTarget(focusedCard ? T.pxf(34) : T.pxf(16));
+        calcCopyBg_.animateTo(targetCopyBg, 140.0, EasingType::OutCubic);
+        calcCopyFg_.animateTo(targetCopyFg, 140.0, EasingType::OutCubic);
+
+        float cScale = (0.96f + 0.04f * calcMix) * calcCardScale_.valuef();
+        float cSlide = (1.0f - calcMix) * -T.pxf(6);
+        if (calcShown) {
+            calcCardHit_ = Rect{0, curY, w, cardH};
+        }
+        gl.pushTransform(0.0f, cSlide, cScale, cScale, w * 0.5f, curY + cardH * 0.5f, calcMix);
+        gl.drawRoundedRect(0, curY, w, cardH, T.pxf(13), calcCardBg_.value(), 1.0f, calcCardBd_.value());
+
+        float flashA = calcCopyFlash_.valuef();
+        if (flashA > 0.005f) {
+            gl.drawRoundedRect(0, curY, w, cardH, T.pxf(13), Theme::green.withAlpha(flashA));
+        }
+
+        float capH = std::max(T.pxf(4), calcCapH_.valuef());
         gl.drawRoundedRect(T.pxf(5), curY + (cardH - capH) * 0.5f, T.pxf(3), capH,
-                           T.pxf(1.5f), justCopied ? Theme::ok : Theme::orange);
+                           T.pxf(1.5f), calcCapCol_.value());
 
         TextStyle exprSt{T.fontFamily, T.px(11), FontWeight::Medium, false, 0, static_cast<int>(w - T.pxf(120))};
         std::string exprLabel = launcherLastCalcExpr_ + " =";
@@ -708,19 +776,26 @@ void PanelManager::drawLauncher(GlRenderer& gl, TextRenderer& tr, IconCache& ico
         TextStyle valSt{T.fontFamily, T.px(22), FontWeight::Bold, true, 0, static_cast<int>(w - T.pxf(115))};
         tr.drawTextVCentered(gl, launcherLastCalcFormatted_, T.pxf(16), curY + T.pxf(49), valSt, Theme::text);
 
-        float btnW = T.pxf(72);
+        float btnW = T.pxf(74);
         float btnH = T.pxf(32);
         float bx = w - btnW - T.pxf(12);
         float by = curY + (cardH - btnH) * 0.5f;
-        gl.drawRoundedRect(bx, by, btnW, btnH, T.pxf(9),
-                           justCopied ? Theme::green.withAlpha(0.22f) : Color::rgba(1, 1, 1, 0.09f));
+        if (calcShown) {
+            calcCopyBtnHit_ = Rect{bx, by, btnW, btnH};
+        }
+        float btnSc = calcCopyBtnScale_.valuef();
+        float icoSc = justCopied ? calcCheckScale_.valuef() : 1.0f;
+        Color copyFg = calcCopyFg_.value();
+        gl.pushTransform(0.0f, 0.0f, btnSc, btnSc, bx + btnW * 0.5f, by + btnH * 0.5f, 1.0f);
+        gl.drawRoundedRect(bx, by, btnW, btnH, T.pxf(9), calcCopyBg_.value());
+        gl.pushTransform(0.0f, 0.0f, icoSc, icoSc, bx + T.pxf(16), by + btnH * 0.5f, 1.0f);
         tr.drawIcon(gl, justCopied ? "check" : "content_copy",
-                    bx + T.pxf(16), by + btnH * 0.5f, T.px(14),
-                    justCopied ? Theme::green : Theme::text);
+                    bx + T.pxf(16), by + btnH * 0.5f, T.px(14), copyFg);
+        gl.popTransform();
         TextStyle btnSt{T.fontFamily, T.px(11), FontWeight::DemiBold};
         tr.drawTextVCentered(gl, justCopied ? "Copied" : "Copy",
-                             bx + T.pxf(27), by + btnH * 0.5f, btnSt,
-                             justCopied ? Theme::green : Theme::text);
+                             bx + T.pxf(27), by + btnH * 0.5f, btnSt, copyFg);
+        gl.popTransform();
         gl.popTransform();
 
         curY += (cardH + T.pxf(8)) * calcMix;
@@ -804,14 +879,16 @@ void PanelManager::drawLauncher(GlRenderer& gl, TextRenderer& tr, IconCache& ico
     if (rows.empty()) {
         launcherMaxScroll_ = 0;
         launcherSelAlpha_.setTarget(0.0);
-        const char* emptyMsg = launcherShowHidden_ ? "No hidden applications"
-                             : (fileActive && hub.fileSearch.searching()) ? "Searching files..."
-                             : fileMode ? "No matching files"
-                             : "No matching applications";
-        TextStyle emptySt{T.fontFamily, T.px(12), FontWeight::Regular};
-        gl.pushTransform(0.0f, launcherListSlideY_.valuef(), 1.0f, 1.0f, 0.0f, 0.0f, launcherListFade_.valuef());
-        tr.drawTextCentered(gl, emptyMsg, w * 0.5f, curY + T.pxf(24), emptySt, Theme::text3);
-        gl.popTransform();
+        if (!(!launcherShowHidden_ && calc.valid)) {
+            const char* emptyMsg = launcherShowHidden_ ? "No hidden applications"
+                                 : (fileActive && hub.fileSearch.searching()) ? "Searching files..."
+                                 : fileMode ? "No matching files"
+                                 : "No matching applications";
+            TextStyle emptySt{T.fontFamily, T.px(12), FontWeight::Regular};
+            gl.pushTransform(0.0f, launcherListSlideY_.valuef(), 1.0f, 1.0f, 0.0f, 0.0f, launcherListFade_.valuef());
+            tr.drawTextCentered(gl, emptyMsg, w * 0.5f, curY + T.pxf(24), emptySt, Theme::text3);
+            gl.popTransform();
+        }
         drawBottomHintAndOverlay();
         return;
     }
@@ -1837,9 +1914,12 @@ bool PanelManager::onPointerMove(const std::string& panelName, float lx, float l
     if (panelName == "launcher") {
         bool fh = launcherFilesBtn_.contains(lx, ly);
         bool hh = launcherHiddenBtn_.w > 0 && launcherHiddenBtn_.contains(lx, ly);
-        bool changed = (fh != launcherFilesBtnHovered_ || hh != launcherHiddenBtnHovered_);
+        bool ch = calcCopyBtnHit_.w > 0 && calcCopyBtnHit_.contains(lx, ly);
+        bool changed = (fh != launcherFilesBtnHovered_ || hh != launcherHiddenBtnHovered_ ||
+                        ch != calcCopyBtnHovered_);
         launcherFilesBtnHovered_ = fh;
         launcherHiddenBtnHovered_ = hh;
+        calcCopyBtnHovered_ = ch;
 
         int nextHov = -1;
         int nextActIdx = -1;
@@ -1958,7 +2038,6 @@ bool PanelManager::onPointerMove(const std::string& panelName, float lx, float l
 bool PanelManager::onPointerButton(const std::string& panelName, float lx, float ly, float w, float h,
                                    int button, bool pressed) {
     if (button != BTN_LEFT) return false;
-    const auto& T = Theme::instance();
     auto& hub = ServiceHub::instance();
 
     if (panelName == "calendar" || panelName == "power" ||
@@ -1973,6 +2052,22 @@ bool PanelManager::onPointerButton(const std::string& panelName, float lx, float
         draggingMaster_ = false;
         draggingMic_ = false;
         draggingStreamIdx_ = -1;
+
+        if (panelName == "launcher" && (calcCopyBtnPressed_ || calcCardPressed_)) {
+            bool wasCopyBtn = calcCopyBtnPressed_;
+            bool wasCard = calcCardPressed_;
+            calcCopyBtnPressed_ = false;
+            calcCardPressed_ = false;
+            auto calc = Calculator::evaluate(launcherQuery_);
+            if (!launcherShowHidden_ && calc.valid) {
+                if ((wasCopyBtn && calcCopyBtnHit_.contains(lx, ly)) ||
+                    (wasCard && calcCardHit_.contains(lx, ly))) {
+                    launcherSelected_ = -1;
+                    launcherTriggerCalcCopy(calc.formatted);
+                }
+            }
+            return true;
+        }
 
         if (panelName == "launcher" && !launcherPressedKey_.empty()) {
             std::string pressedKey = launcherPressedKey_;
@@ -2087,11 +2182,16 @@ bool PanelManager::onPointerButton(const std::string& panelName, float lx, float
             return true;
         }
         auto calc = Calculator::evaluate(launcherQuery_);
-        float cardTop = T.pxf(53);
-        if (!launcherShowHidden_ && calc.valid && ly >= cardTop && ly <= cardTop + T.pxf(74)) {
-            Calculator::copyToClipboard(calc.formatted);
-            calcJustCopied_ = calc.formatted;
-            calcCopiedTimerMs_ = 1600.0;
+        if (!launcherShowHidden_ && calc.valid && calcCopyBtnHit_.w > 0 && calcCopyBtnHit_.contains(lx, ly)) {
+            calcCopyBtnPressed_ = true;
+            calcCardPressed_ = false;
+            launcherSelected_ = -1;
+            return true;
+        }
+        if (!launcherShowHidden_ && calc.valid && calcCardHit_.w > 0 && calcCardHit_.contains(lx, ly)) {
+            calcCardPressed_ = true;
+            calcCopyBtnPressed_ = false;
+            launcherSelected_ = -1;
             return true;
         }
         for (const auto& rh : launcherRowHits_) {
@@ -2420,9 +2520,7 @@ bool PanelManager::onKeyPress(const std::string& panelName, uint32_t keysym, uin
     }
     if (keysym == XKB_KEY_Return || keysym == XKB_KEY_KP_Enter) {
         if (!launcherShowHidden_ && calc.valid && (totalItems == 0 || launcherSelected_ == -1)) {
-            Calculator::copyToClipboard(calc.formatted);
-            calcJustCopied_ = calc.formatted;
-            calcCopiedTimerMs_ = 1600.0;
+            launcherTriggerCalcCopy(calc.formatted);
             return true;
         }
         if (launcherShowHidden_) {
